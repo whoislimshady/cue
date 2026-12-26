@@ -10,9 +10,7 @@ extension MacHands {
     }
 
     func messengers() -> [String] {
-        let known = ["net.whatsapp.WhatsApp", "com.apple.MobileSMS", "ru.keepcoder.Telegram", "com.tinyspeck.slackmacgap",
-            "org.whispersystems.signal-desktop", "com.hnc.Discord", "com.microsoft.teams2"]
-        let all = known.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.deletingPathExtension().lastPathComponent }
+        let all = MacHands.chats(installedApps()).map(\.name)
         return all.filter(running) + all.filter { !running($0) }
     }
 
@@ -20,7 +18,7 @@ extension MacHands {
         let app = try current(), pid = app.processIdentifier
         if let moved = try await background({ try MacHands.slide(pid, down) }) { return moved }
         // A web page has no scroll bar to move. It can show its next part itself, also
-        // when that scrolls in a box of its own, as on LinkedIn. Keys don't reach that.
+        // when that scrolls in a box of its own. Keys don't reach that.
         if try await background({ MacHands.showNext(pid, down) }) { return true }
         // Else the keys, on the page itself.
         try await background { MacHands.focusPage(pid) }
@@ -123,7 +121,7 @@ extension MacHands {
         use(found)
         try? await bringForward(found)
         let pid = found.processIdentifier, wanted = name.lowercased()
-        guard Hints.browsers.contains(found.bundleIdentifier ?? "") else { return true }
+        guard Known.browserIDs.contains(found.bundleIdentifier ?? "") else { return true }
         _ = try? await background {
             func has(_ element: AXUIElement) -> Bool {
                 [clean(attribute(element, "AXTitle")), clean(attribute(element, "AXDescription"))].contains { $0.lowercased().contains(wanted) }

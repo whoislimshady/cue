@@ -4,12 +4,15 @@ import Foundation
 
 // A question from Cue that waits for your answer.
 indirect enum Pending: Equatable, Sendable {
-    case site(name: String, url: URL, browsers: [String], rest: String?)
+    case site(name: String, url: URL?, browsers: [String], rest: String?)
     case window(app: String?, place: String?, apps: [String])
     case search(query: String, app: String, rest: String?)
     case message(Dialog.Letter, options: [String])
+    case post(Dialog.Post)
+    case play(Dialog.Play, options: [String])
+    case room(Dialog.Room, from: Int)  // Which chat or project.
     case remember  // What should I remember?
-    case fix(Pending)  // It used a remembered answer. “No, in Safari” changes it.
+    case fix(Pending)  // It used a remembered answer. “No, in Kestrel” changes it.
 }
 
 enum Dialog {
@@ -26,16 +29,6 @@ enum Dialog {
         return (String(text[..<end.lowerBound]), text)
     }
 
-    static let sites: [String: String] = [
-        "linkedin": "linkedin.com", "youtube": "youtube.com", "gmail": "mail.google.com", "google": "google.com",
-        "github": "github.com", "twitter": "x.com", "x": "x.com", "instagram": "instagram.com", "facebook": "facebook.com",
-        "reddit": "reddit.com", "netflix": "netflix.com", "spotify": "open.spotify.com", "wikipedia": "wikipedia.org",
-        "chatgpt": "chatgpt.com", "notion": "notion.so", "figma": "figma.com", "stackoverflow": "stackoverflow.com",
-        "amazon": "amazon.in", "flipkart": "flipkart.com", "googledrive": "drive.google.com", "googledocs": "docs.google.com",
-        "googlesheets": "sheets.google.com", "googlemaps": "maps.google.com", "whatsappweb": "web.whatsapp.com",
-        "hotstar": "hotstar.com", "zomato": "zomato.com", "swiggy": "swiggy.com", "canva": "canva.com", "zerodha": "kite.zerodha.com",
-    ]
-
     // “can you please open X for me?” is “open X”.
     static func plain(_ request: String) -> String {
         var text = request.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,36 +41,31 @@ enum Dialog {
         return text.isEmpty ? request : text
     }
 
-    // “linkedin website”, “linked in”, “youtube in Brave”.
-    static func site(_ text: String) -> (name: String, url: URL?, place: String?) {
+    // “worklane website”, “clipvale in Kestrel”.
+    static func site(_ text: String) -> (name: String, place: String?) {
         var name = text, place: String?
-        if let found = text.range(of: #" (?:in|on|using|with) (?:the |my |a )?(?:web ?)?(?:browser|safari|brave|chrome|firefox|edge|arc)(?: browser)?$"#,
-            options: [.regularExpression, .caseInsensitive])
-        {
-            place = Policy.words(String(text[found])).first { ["safari", "brave", "chrome", "firefox", "edge", "arc"].contains($0) } ?? "browser"
+        if let found = text.range(of: #" (?:in|on|using|with) (?:the |my |a )?(?:"# + Known.browser + ")(?: browser)?$", options: [.regularExpression, .caseInsensitive]) {
+            let said = String(text[found])
+            place = Dialog.choice(said, Known.browsers)?.lowercased() ?? "browser"
             name = String(text[..<found.lowerBound])
         }
         name = name.replacingOccurrences(of: #"^(?:the |my )|(?: website| site| page| app| dot com|\.com)$"#, with: "", options: [.regularExpression, .caseInsensitive])
-        return (name, sites[Policy.words(name).joined()].flatMap { URL(string: "https://" + $0) }, place)
-    }
-
-    // An unknown name is only looked up on the web after a yes.
-    static func search(_ name: String) -> URL? {
-        var parts = URLComponents(string: "https://www.google.com/search")
-        parts?.queryItems = [URLQueryItem(name: "q", value: name)]
-        return parts?.url
+        return (name, place)
     }
 
     static func ask(_ pending: Pending, screens: [String] = []) -> String {
         switch pending {
         case .site(let name, let url, let browsers, _):
-            let what = url.host == "www.google.com" ? "search the web for it" : "open the website"
+            let what = url == nil ? "search the web for it" : "open the website"
             let names = browsers.prefix(3).map(short)
             return "I can't find an app called \(name). Should I \(what)"
                 + (names.count > 1 ? " in \(either(names))?" : "?")
         case .search(_, let app, _):
             return "Where should I search: on the internet" + (app.isEmpty ? "?" : " or in \(short(app))?")
         case .message: return "What should I say?"
+        case .post: return "What should the post be about?"
+        case .play: return "Where should I play it?"
+        case .room(let room, _): return "In which \(room.kind)?"
         case .remember: return "What should I remember?"
         case .fix(let inner): return ask(inner, screens: screens)
         case .window(nil, _, let apps):
@@ -100,10 +88,10 @@ enum Dialog {
 
     static func short(_ app: String) -> String {
         for end in [" Browser", " Creator Studio"] where app.hasSuffix(end) { return String(app.dropLast(end.count)) }
-        return app.hasPrefix("Google ") || app.hasPrefix("Microsoft ") ? String(app.split(separator: " ", maxSplits: 1)[1]) : app
+        return app
     }
 
-    // The one name that's in the answer: “the Brave one”.
+    // The one name that's in the answer: “the Kestrel one”.
     static func choice(_ answer: String, _ names: [String]) -> String? {
         let said = Set(Policy.words(answer)), joined = Policy.words(answer).joined()
         let fits = names.filter {
@@ -113,7 +101,10 @@ enum Dialog {
         // “Notes Pro” also has “Notes” in it.
         let longest = fits.map { short($0).count }.max()
         let best = fits.filter { short($0).count == longest }
-        return best.count == 1 ? best[0] : nil
+        if best.count == 1 { return best[0] }
+        // People leave out the maker's name.
+        let last = fits.isEmpty ? names.filter { name in Policy.words(short(name)).count > 1 && Policy.words(short(name)).last.map { $0.count > 3 && said.contains($0) } == true } : []
+        return last.count == 1 ? last[0] : nil
     }
 
     static func place(_ answer: String) -> String? {
@@ -167,6 +158,7 @@ enum Dialog {
             }
             if rest == nil { memory.recent = [] }
             if rest == nil, let ending = try await clarify(Dialog.plain(said)) { return keep(said, short(ending, said)) }
+            if let rest = rest, let post = Dialog.post(rest) { return keep(said, short(try await publish(post, opened: true), said)) }
             return short(try await work(rest ?? said, opened: rest != nil), said)
         } catch let problem as Problem where problem.kind == .stuck {
             trouble = problem.message
@@ -190,6 +182,7 @@ enum Dialog {
 
     // Asks when something's missing, instead of picking for you.
     func clarify(_ text: String) async throws -> Ending? {
+        if Dialog.undo(text) { return try await undo() }
         if let move = Dialog.vagueMove(text) {
             let now = await hands.arrangement()
             var app = move.app
@@ -215,21 +208,32 @@ enum Dialog {
             } else { await backToTopic() }
             return try await scroll(down: way.down, slowly: way.slowly)
         }
+        if let wanted = Dialog.play(text) { return try await play(wanted) }
+        if let room = Dialog.room(text), let ending = try await self.room(room) { return ending }
         if let letter = Dialog.letter(text) { return try await write(letter) }
+        if let post = Dialog.post(text) { return try await publish(post) }
         let (job, rest) = Dialog.firstJob(text)
-        if let wanted = Dialog.search(in: job) {
-            if let place = wanted.place { return try await search(wanted.query, place, rest: rest) }
+        if var wanted = Dialog.search(in: job) {
+            // “… on Gandhi” is what you look for. “… on” a shop's name is where.
+            if let name = wanted.site {
+                if app(name) != nil, wanted.joint == "in" { return nil }  // “Search for milk in Notes” is for that app.
+                let real = app(name) != nil || Known.sites[Known.key(name)] != nil
+                let sure: Bool
+                if real { sure = true } else if wanted.joint == "in", think == nil { sure = false } else { sure = await isSite(name, job) }
+                if !sure { wanted = Dialog.Search(query: wanted.whole, place: wanted.browser, browser: wanted.browser, whole: wanted.whole) }
+            }
+            if let place = wanted.site ?? wanted.place { return try await search(wanted.query, place, in: wanted.browser, rest: rest) }
             let front = try await look()
             // “Search all files for …” in VS Code, and “search for x in Notes”, are for that app.
             if Shortcut.editor(text, front) != nil { return nil }
             if front.openApps.contains(where: { app in text.lowercased().hasSuffix(" in " + app.lowercased()) }) { return nil }
-            let browser = Hints.browsers.contains(front.bundle)
+            let browser = Recipes.isBrowser(front)
             let asked = Pending.search(query: wanted.query, app: browser ? "this page" : front.app, rest: rest)
             let key = "search:" + (browser ? "this page" : front.app)
             if let before = memory[key] {
                 memory.used(key)
                 if before == "here" { return try await work(Dialog.searchHere(wanted.query, browser ? "this page" : front.app, rest), opened: false) }
-                let ending = try await search(wanted.query, before, rest: rest)
+                let ending = try await search(wanted.query, before, in: nil, rest: rest)
                 if rest == nil { pending = .fix(asked) }
                 return ending
             }
@@ -245,17 +249,20 @@ enum Dialog {
             name = String(name[..<end.lowerBound])
         }
         let site = Dialog.site(name)
-        guard let url = site.url, Policy.webPage(name) == nil else { return nil }
+        guard Policy.webPage(name) == nil else { return nil }
         if let place = site.place {
             let browser = hands.browsers().first { $0.lowercased().contains(place) }
             progress("Opening \(site.name)…")
+            guard let url = await website(site.name) else { return try await askSite(site.name, more) }
             _ = try await go(url, in: browser, as: site.name)
             acted += 1
             guard let rest = more else { return .finished("Opened \(site.name)" + (browser.map { " in \(Dialog.short($0))." } ?? ".")) }
             await hands.settle()
             return try await work(rest, opened: true)
         }
-        guard let rest = more else { return nil }  // The app may exist. Opening it tells.
+        // The app may exist. Opening it tells. And “the invoice” isn't a website.
+        guard let rest = more, app(site.name) == nil, site.name.lowercased() == name.lowercased().replacingOccurrences(of: " website", with: ""),
+            Agent.isName(site.name, try await look()), await isSite(site.name, "open \(site.name)") else { return nil }
         do { _ = try await hands.open(site.name) } catch let problem as Problem where problem.kind == .noApp {
             return try await askSite(site.name, rest)
         }
@@ -264,11 +271,10 @@ enum Dialog {
     }
 
     func askSite(_ name: String, _ rest: String?) async throws -> Ending? {
-        let site = Dialog.site(name)
-        guard let url = site.url ?? Dialog.search(site.name) else { return nil }
+        let site = Dialog.site(name), url = await website(site.name)
         let asked = Pending.site(name: site.name, url: url, browsers: hands.browsers(), rest: rest)
         // You said before which browser you want.
-        if site.url != nil, browser != nil {
+        if let url = url, browser != nil {
             memory.used("browser")
             progress("Opening \(site.name)…")
             _ = try await go(url, as: site.name)
@@ -306,7 +312,7 @@ enum Dialog {
             if no { return .done(.finished("OK.")) }
             return .done(remember(.keep(said.trimmingCharacters(in: CharacterSet(charactersIn: " .")))))
         case .fix(let inner):
-            // “No, in Safari.” Anything else is a new request.
+            // “No, in Kestrel.” Anything else is a new request.
             guard short, let start = words.first, ["no", "not", "actually", "in", "on", "instead", "use", "wrong", "नहीं"].contains(start) else { return .somethingElse }
             let rest = said.replacingOccurrences(of: #"^(?:(?:no|not there|not that|actually|instead|wrong|नहीं)\b[ ,.!]*)+"#, with: "", options: [.regularExpression, .caseInsensitive])
             if rest.isEmpty {
@@ -316,16 +322,18 @@ enum Dialog {
             guard Consent.answer(rest) == nil else { return .somethingElse }
             return try await answer(inner, rest)
         case .message(let letter, let options): return try await answer(letter, options, said)
+        case .post(let post): return try await answer(post, said)
+        case .play(let play, let options): return try await answer(play, options, said)
+        case .room(let room, let from): return try await answer(room, from, said)
         case .search(let query, let app, let rest):
             if no { return .done(.finished("OK.")) }
             guard short, !["open", "launch", "scroll", "move", "search"].contains(words.first ?? "") else { return .somethingElse }
             let all = Set(words)
-            let site = ["youtube", "wikipedia", "amazon", "linkedin", "github", "flipkart", "reddit"].first(where: all.contains)
             let browser = Dialog.choice(said, hands.browsers())
-            if site != nil || browser != nil || !all.isDisjoint(with: Dialog.internet) || Consent.answer(said) == true {
+            if browser != nil || !all.isDisjoint(with: Dialog.internet) || Consent.answer(said) == true {
                 if let browser = browser { memory.learn("browser", browser) }
-                memory.learn("search:" + app, site ?? "internet")
-                return .done(try await search(query, site ?? browser?.lowercased() ?? "internet", rest: rest))
+                memory.learn("search:" + app, "internet")
+                return .done(try await search(query, "internet", in: browser, rest: rest))
             }
             if !all.isDisjoint(with: ["here", "this", "page", "app"]) || Dialog.choice(said, [app]) != nil {
                 memory.learn("search:" + app, "here")
@@ -333,17 +341,22 @@ enum Dialog {
             }
             // The name of another open app.
             if let other = Dialog.choice(said, await hands.arrangement().apps) { return .run("Open \(other) and search for \(query)") }
+            let name = text.replacingOccurrences(of: #"^(?:on|in) (?:the )?"#, with: "", options: [.regularExpression, .caseInsensitive])
+            if Policy.words(name).count <= 3, await website(name) != nil {
+                memory.learn("search:" + app, name.lowercased())
+                return .done(try await search(query, name, in: nil, rest: rest))
+            }
             return .somethingElse
         case .site(let name, let url, let browsers, let rest):
             let chosen = short ? Dialog.choice(said, browsers) : nil
             if chosen == nil, no { return .done(.finished("OK, I left it.")) }
-            // “Open Safari” is a new request. “Open it in Safari” isn't.
+            // “Open Kestrel” is a new request. “Open it in Kestrel” isn't.
             if let verb = words.first, ["open", "launch", "start"].contains(verb), Set(words).isDisjoint(with: ["it", "in"]) { return .somethingElse }
             let anywhere = ["any", "anyone", "either", "browser", "website", "default", "whichever", "both", "first"]
             guard chosen != nil || Consent.answer(said) == true || (short && !Set(words).isDisjoint(with: anywhere)) else { return .somethingElse }
             let browser = chosen ?? browsers.first
             progress("Opening \(name)…")
-            _ = try await go(url, in: browser, as: name)
+            if let url = url { _ = try await go(url, in: browser, as: name) } else { _ = try await lookUp(name, in: browser) }
             acted += 1
             if let chosen = chosen { memory.learn("browser", chosen) }
             if let rest = rest { await hands.settle(); return .goOn(rest) }

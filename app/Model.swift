@@ -27,6 +27,9 @@ struct Line: Identifiable {
     @Published var models: [String] = []
     @Published var language: String { didSet { save("language", language) } }
     @Published var keepsCard: Bool { didSet { UserDefaults.standard.set(!keepsCard, forKey: "noCard") } }
+    // Waits for “Hey Cue”. Off until you turn it on.
+    @Published var wakes: Bool { didSet { UserDefaults.standard.set(wakes, forKey: "wake"); wakeTrouble = ""; keepWaiting() } }
+    @Published var wakeTrouble = ""
     @Published var speaks: Bool { didSet { UserDefaults.standard.set(!speaks, forKey: "quiet") } }
 
     let hands = MacHands()
@@ -38,6 +41,8 @@ struct Line: Identifiable {
     let sound = Sound()
     private lazy var listener = Listener(sound)
     private lazy var speaker = Speaker(sound)
+    private let waker = Waker()
+    var called: () -> Void = {}  // “Hey Cue”: show the card.
     @Published var talking = false  // It's speaking.
     var mood: Mood {
         question != nil ? .asking : state == .listening ? .listening
@@ -57,6 +62,7 @@ struct Line: Identifiable {
         modelName = defaults.string(forKey: "model") ?? Service.suggested
         language = defaults.string(forKey: "language") ?? "en-IN"
         speaks = !defaults.bool(forKey: "quiet")
+        wakes = defaults.bool(forKey: "wake")
         keepsCard = !defaults.bool(forKey: "noCard")
         // What the setup finds out also shows outside of its own page.
         setupChanges = setup.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -64,6 +70,8 @@ struct Line: Identifiable {
 
     // At the start: open the setup if something is missing, else get the AI ready.
     func begin() {
+        _ = hands.browsers()
+        _ = hands.installedApps()
         Task {
             await setup.check(connection)
             await useWhatIsThere()
@@ -104,6 +112,7 @@ struct Line: Identifiable {
     // Called every two seconds.
     func watch() {
         checkChat()
+        keepWaiting()
         let now = AXIsProcessTrusted()
         if allowed != now { allowed = now }
         if setup.accessibility != now { setup.accessibility = now }
@@ -116,6 +125,37 @@ struct Line: Identifiable {
     }
 
     var connection: Connection { Connection(base: Service.base, model: modelName, key: "") }
+
+    // MARK: “Hey Cue”
+
+    // The microphone has one user at a time: this waits only while nothing else listens,
+    // and never while Cue itself speaks.
+    private var waitsNow: Bool {
+        wakes && !muted && Setup.voiceAllowed && !talking && !hearing && question == nil && !scrolling && state != .listening
+    }
+    func keepWaiting() {
+        waker.stopsToo = state == .working
+        guard waitsNow else { if waker.isOn { waker.stop() }; return }
+        guard !waker.isOn, wakeTrouble.isEmpty else { return }
+        let on = waker.start(language: language) { [weak self] in
+            MainActor.assumeIsolated { self?.called() }
+        } woken: { [weak self] rest in
+            MainActor.assumeIsolated {
+                guard let self = self, self.waitsNow else { return }
+                self.called()
+                if rest.isEmpty { return self.listen() }
+                self.input = rest
+                self.submit()
+            }
+        } stopped: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self = self, self.state == .working else { return }
+                self.stop()
+                self.lines.append(Line(mine: false, text: "Stopped."))
+            }
+        }
+        if !on, Waker.offline(language) == nil { wakeTrouble = "This Mac has no offline speech yet. Turn on Dictation in System Settings, under Keyboard, and choose English." }
+    }
 
     // MARK: Talking
 
@@ -155,6 +195,7 @@ struct Line: Identifiable {
 
     func listen() {
         stop()
+        waker.stop()
         muted = false
         warmUp()
         page = .chat
@@ -185,6 +226,7 @@ struct Line: Identifiable {
 
     private func reply(_ text: String, thenListen: Bool = false) {
         lines.append(Line(mine: false, text: text))
+        waker.stop()
         guard speaks else {
             if conversing, !muted, isSeen() { listen() }
             return
@@ -210,6 +252,7 @@ struct Line: Identifiable {
     // It says “tell me when to stop”, and then listens for just that.
     private func listenForStop(_ on: Bool) {
         scrolling = on
+        waker.stop()
         listener.cancel()
         guard on else { return }
         guard speaks else { return hearStop() }
@@ -262,6 +305,7 @@ struct Line: Identifiable {
             return
         }
         lines.append(Line(mine: true, text: request))
+        defer { keepWaiting() }
         lines = Array(lines.suffix(40))
         state = .working
         status = "Working… Press Esc to stop."
@@ -300,6 +344,7 @@ struct Line: Identifiable {
     // Says what it's about to do, and waits for a yes: a click, or your voice.
     private func ask(_ asked: Policy.Question) async -> Answer {
         question = asked
+        waker.stop()
         hint = ""
         needsClick()
         return await withCheckedContinuation {
@@ -327,6 +372,7 @@ struct Line: Identifiable {
     func hearAnswer(tries: Int = 2) {
         guard let asked = question, !hearing, !muted, Setup.voiceAllowed else { return }
         speaker.stop()
+        waker.stop()
         talking = false
         hearing = true
         hint = "Say yes or no, or click."

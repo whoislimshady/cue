@@ -12,8 +12,6 @@ struct Chat: Equatable, Sendable {
 extension Dialog {
     // MARK: What was asked
 
-    static let messengerNames = "whatsapp|messages|imessage|telegram|slack|signal|discord|teams"
-
     struct Letter: Equatable, Sendable {
         var who: String?
         var app: String?
@@ -30,22 +28,23 @@ extension Dialog {
         return part.trimmingCharacters(in: CharacterSet(charactersIn: " “”\"'"))
     }
 
-    // “Send a message to Asha on WhatsApp saying I'm late”, or any part of it.
+    // “Send a message to Asha on Pingo saying I'm late”, or any part of it.
     static func letter(_ request: String) -> Letter? {
         var text = request
         var letter = Letter()
+        let own = Known.messengers.isEmpty ? "(?!)" : Known.pattern(Known.messengers.filter { $0 != "Messages" })
         letter.body = cut(&text, #"(?:,? (?:saying|say|that says|telling (?:her|him|them)|with the text)(?: that)?|:) (.+)$"#)
-        letter.app = cut(&text, #" (?:on|via|in|using|through|over|from) (?:the |my )?("# + messengerNames + #")\b"#)
-        let start = #"^(?:send|write|drop) (?:(?:a|an|the|one) )?(?:new |quick )?(?:(whatsapp|telegram|slack) )?(?:message|msg|text)\b"#
+        letter.app = cut(&text, #" (?:on|via|in|using|through|over|from) (?:the |my )?("# + Known.messenger + #")\b"#)
+        let start = #"^(?:send|write|drop) (?:(?:a|an|the|one) )?(?:new |quick )?(?:("# + Known.messenger + #") )?(?:message|msg|text)\b"#
         var rest = text
         if let app = cut(&rest, start) {
             if !app.isEmpty { letter.app = app }
             if letter.body == nil { letter.body = cut(&rest, #" that (.+)$"#) }
             rest = rest.replacingOccurrences(of: #"^(?:to|for) "#, with: "", options: [.regularExpression, .caseInsensitive])
-        } else if let app = cut(&rest, #"^(?:(whatsapp)|message|text|ping|msg) "#) {
+        } else if let app = cut(&rest, #"^(?:("# + own + #")|message|text|ping|msg) "#) {
             if !app.isEmpty { letter.app = app }
             if letter.body == nil { letter.body = cut(&rest, #" that (.+)$"#) }
-        } else if ["message", "text", "whatsapp"].contains(text.lowercased()) {
+        } else if ["message", "text"].contains(text.lowercased()) {
             rest = ""
         } else if letter.app != nil, letter.body == nil, let to = text.range(of: #"^(?:send|tell) .+"#, options: [.regularExpression, .caseInsensitive]) {
             // With the app named: “tell Asha that I'm late”, “send hi to Asha”.
@@ -61,6 +60,8 @@ extension Dialog {
                 if !Set(Policy.words(letter.body ?? "")).isDisjoint(with: things) { return nil }
             }
         } else { return nil }
+        // An app that isn't here is still named: Cue then says that it can't find it.
+        if letter.app == nil { letter.app = cut(&rest, #" (?:on|via) ([\w.]{3,20})$"#) }
         letter.who = person(rest)
         // “Message” can also be a thing on the screen: “text field”, “message list”.
         if let who = letter.who, Policy.words(who).count > 4 { return nil }
@@ -76,33 +77,42 @@ extension Dialog {
         return nobody.contains(name.lowercased()) ? nil : name
     }
 
-    // “Search for the big bang on YouTube”. The place is nil if you didn't say.
-    static let internet: Set<String> = ["internet", "web", "online", "google", "browser", "net"]
-    static func search(in request: String) -> (query: String, place: String?)? {
-        var text = request
-        let places = "(?:the |my |a )?((?:internet|web|net|google|(?:web )?browser|safari|brave|chrome|firefox|youtube|wikipedia|amazon|linkedin|github|flipkart|reddit))(?: browser)?"
-        if let query = cut(&text, #"^google (?:for )?(.+)$"#) { return (query, "google") }
-        if let match = text.range(of: "^search (?:on |in )?" + places + " for .+", options: [.regularExpression, .caseInsensitive]), match.lowerBound == text.startIndex {
-            let place = cut(&text, "^search (?:on |in )?" + places + " for ")
-            // “Search LinkedIn for … in Brave” names both.
-            let browser = cut(&text, " (?:on|in|using|with) (?:the |my )?(safari|brave|chrome|firefox)(?: browser)?$")
-            return (text, [place, browser].compactMap { $0?.lowercased() }.joined(separator: " "))
-        }
-        guard cut(&text, #"^(?:search|look)(?: it)? (?:for|up) "#) != nil else { return nil }
-        if cut(&text, #",? online$"#) != nil { return (text, "internet") }
-        let last = cut(&text, " (?:on|in|using|with) " + places + "$"), first = last == nil ? nil : cut(&text, " (?:on|in|using|with) " + places + "$")
-        let place = [first, last].compactMap { $0?.lowercased() }.joined(separator: " ")
-        return text.isEmpty ? nil : (text, place.isEmpty ? nil : place)
+    static let internet: Set<String> = ["internet", "web", "online", "browser", "net"]
+    struct Search: Equatable, Sendable {
+        var query: String
+        var place: String?  // “internet”, or a browser. Nil if you didn't say.
+        var site: String?  // Perhaps a website or an app. It can be a part of the query too.
+        var joint = "on"
+        var browser: String?
+        var whole = ""  // The query, if that name belongs to it.
     }
 
-    static func searchPage(_ query: String, _ site: String) -> URL? {
-        let pages = ["youtube": ("https://www.youtube.com/results", "search_query"), "wikipedia": ("https://en.wikipedia.org/w/index.php", "search"),
-            "amazon": ("https://www.amazon.in/s", "k"), "linkedin": ("https://www.linkedin.com/search/results/all/", "keywords"),
-            "github": ("https://github.com/search", "q"), "flipkart": ("https://www.flipkart.com/search", "q"), "reddit": ("https://www.reddit.com/search/", "q")]
-        guard let (page, field) = pages[site] else { return search(query) }
-        var parts = URLComponents(string: page)
-        parts?.queryItems = [URLQueryItem(name: field, value: query)]
-        return parts?.url
+    // “Search for the big bang on Clipvale in Kestrel”
+    static func search(in request: String) -> Search? {
+        var text = request, found = Search(query: "")
+        let general = "(?:the |my )?(internet|web|net|" + Known.browser + ")(?: browser)?"
+        func note(_ place: String) {
+            if let browser = Dialog.choice(place, Known.browsers) { found.browser = browser }
+            found.place = found.place ?? "internet"
+        }
+        if let place = cut(&text, "^search (?:on |in )?" + general + " for ") { note(place) }
+        else if let site = cut(&text, #"^search (?:on |in )?(?!for |up |it |this |the |my |all |in |on )([\w.]+(?: [\w.]+)?) for (?=\S)"#) { found.site = site; found.whole = text; found.joint = "for" }
+        else if cut(&text, #"^(?:search|look)(?: it)? (?:for|up) "#) == nil { return nil }
+        if cut(&text, #",? online$"#) != nil { found.place = "internet" }
+        while let place = cut(&text, " (?:on|in|using|with) " + general + "$") { note(place) }
+        if found.site == nil, found.place == nil || found.browser != nil {
+            var rest = text
+            for joint in ["on", "in"] {
+                rest = text
+                if let site = cut(&rest, " " + joint + #" ([\w.]{2,}(?: [\w.]+)?)$"#), !rest.isEmpty {
+                    found.site = site; found.joint = joint; found.whole = text
+                    text = rest
+                    break
+                }
+            }
+        } else if found.site != nil { found.whole = request.replacingOccurrences(of: #"^search "#, with: "", options: [.regularExpression, .caseInsensitive]) }
+        found.query = text
+        return text.isEmpty ? nil : found
     }
 
     // Down or up, and whether it goes slowly until you say stop.
@@ -176,7 +186,7 @@ extension Dialog {
             if known[line, default: 0] > 0 { known[line]! -= 1; continue }
             var text = clean(line)
             let lower = text.lowercased()
-            // WhatsApp describes each message: “message, Hello, 10:23 AM, Received from Asha”.
+            // Some apps describe each message: “message, Hello, 10:23 AM, Received from Asha”.
             if lower.hasPrefix("your message") || lower.contains(", sent to ") { continue }
             if let from = text.range(of: #",? *(?:\d{1,2}:\d{2}(?: ?[ap]m)?,? *)?received (?:from|in) .*$"#, options: [.regularExpression, .caseInsensitive]) {
                 text = String(text[..<from.lowerBound])
@@ -195,14 +205,26 @@ extension Dialog {
 @MainActor extension Agent {
     // MARK: Searching
 
-    func search(_ query: String, _ place: String, rest: String?) async throws -> Ending {
-        let browsers = hands.browsers()
-        let words = place.lowercased().split(separator: " ").map(String.init).filter { $0 != "browser" }
-        let named = browsers.first { name in words.contains { name.lowercased().contains($0) } }
-        let site = words.first { word in !browsers.contains { $0.lowercased().contains(word) } } ?? place
-        guard let url = Dialog.searchPage(query, site) else { throw Problem("I can't search for that.") }
+    // In the browser's address bar, so it's the search engine that you picked there.
+    func lookUp(_ query: String, in named: String? = nil) async throws -> String {
+        let used = named ?? browser ?? hands.browsers().first
+        let result = try await hands.searchWeb(query, in: used)
+        topic = Topic(name: query, app: used ?? "", at: now())
+        return result
+    }
+
+    // place: “internet”, or the name of a website or an app. There it uses the page's own search.
+    func search(_ query: String, _ place: String, in named: String?, rest: String?) async throws -> Ending {
         progress("Searching…")
-        _ = try await go(url, in: named ?? browser ?? browsers.first)
+        if Dialog.internet.contains(place) || Dialog.choice(place, hands.browsers()) != nil {
+            _ = try await lookUp(query, in: named ?? Dialog.choice(place, hands.browsers()))
+        } else {
+            if let app = app(place) { _ = try await hands.open(app); topic = Topic(name: app, app: app, at: now()) }
+            else if let page = await website(place) { try await arrive { _ = try await go(page, in: named ?? browser ?? hands.browsers().first, as: place) } }
+            else { return .finished("I can't find a website called \(place).") }
+            await hands.settle()
+            guard try await searchInside(query) != nil else { return .finished("I opened \(place), but I can't find its search. You may have to sign in first.") }
+        }
         acted += 1
         guard let rest = rest else { return .finished("Done.") }
         await hands.settle()
@@ -221,7 +243,7 @@ extension Dialog {
         defer { if slowly { scrolling(false) } }
         // Chromium only tells about its page after it was asked for the first time.
         for _ in 0..<4 {
-            guard let now = try? await look(), Hints.browsers.contains(now.bundle), now.pageMissing || now.items.count < 3 else { break }
+            guard let now = try? await look(), Recipes.isBrowser(now), now.pageMissing || now.items.count < 3 else { break }
             try await Task.sleep(nanoseconds: scrollPause / 3)
         }
         var still = 0
@@ -300,6 +322,7 @@ extension Dialog {
         now = try await look()
         acted += 1
         if let left = Agent.messageField(now), left.value.contains(body) { return .finished("It's typed, but not sent. Please press send.") }
+        lastDone = .sent
         chat = Chat(who: name, app: app, seen: await hands.lines(in: app), until: self.now().addingTimeInterval(15 * 60))
         return .finished("Sent.")
     }
@@ -373,7 +396,7 @@ extension Dialog {
             if let who = letter.who, let app = letter.app { memory.learn("name:" + who.lowercased() + "|" + app, one) }
             letter.who = one
         } else if letter.who == nil {
-            // “Asha, on WhatsApp”
+            // “Asha, on Pingo”
             let part = Dialog.letter("message " + said)
             letter.who = part?.who ?? Dialog.person(said)
             letter.app = letter.app ?? part?.app

@@ -18,7 +18,7 @@ enum Service {
         Choice(id: "qwen3.5:9b", name: "Smart", size: "6.6 GB",
             about: "The bigger version. Slower, and needs more memory. Not tested here yet."),
         Choice(id: "gemma4:e4b", name: "Gemma", size: "6.6 GB",
-            about: "From Google, made for laptops. Not tested here yet."),
+            about: "Made for laptops. Not tested here yet."),
         Choice(id: "mimo-v2.6:9b", name: "MiMo", size: "6.6 GB",
             about: "From Xiaomi, made for agents and code. Not tested here yet."),
     ]

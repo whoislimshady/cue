@@ -43,15 +43,28 @@ It only uses open models that run on this Mac, in Ollama.
 - Option+Space: talk. It sends what you said when you stop talking.
 - Windows on any screen: “move this window to the left screen”, “put Notes on the right half
   of screen 2”, “put Mail and Notes side by side”, “switch to the Numbers window”.
-- If something's missing it asks: “move window” gets “Which window?”, and “open LinkedIn” gets
-  “Should I open the website in Safari or Brave?”. Answer by voice or by typing.
-- “Search for Big Bang” gets “Where should I search?”. “On the internet” uses your browser.
+- If something's missing or unclear it asks: “move window” gets “Which window?”. Answer by
+  voice or by typing.
+- “Hey Cue, open Notes”: turn this on in Settings or in the menu of the menu bar icon. It
+  waits for those words on this Mac only. Until it hears them, nothing is kept or sent. It
+  then goes back to waiting. While it works, just “stop” stops it.
+- “Open” and the name of any website: it finds the address and asks which browser, once.
+- “Search for Big Bang” gets “Where should I search?”. With “on” and a website's name, it
+  goes there and uses that website's own search. Web searches use your browser's search engine.
+- “Play” something “on” an app or website: it opens that, searches there and plays the best
+  result. Without a place it asks. For a movie, it looks up where it's on and offers what it
+  found. It never rents or buys.
 - “Scroll”: it goes on until you say stop, or until the page ends. “Scroll down a
-  bit” is one step.
-- After “open LinkedIn”, just “scroll” means LinkedIn. “Scroll in Mail” means Mail.
+  bit” is one step. It's about what you opened last. “Scroll in Mail” means Mail.
+- “Create a post about X on” a website: it writes the post, and asks before it goes out.
+  “Draft a post” leaves it there. Not yet tried on a real website.
+- “Go to the budget session in” a chat app “and build a login page”: it finds that chat or
+  project, types, and asks before it sends. If you don't know the name, it lists them.
+- “Undo that”: takes back the last change. What was sent stays sent.
+- Jobs across several apps are split into steps, and it carries over what it found.
 - “Send a message”: it asks who, where and what, finds the chat, and asks before it
   sends. For 15 minutes it reads out replies while that chat stays open, and you
-  can answer. Not yet tried in the real WhatsApp.
+  can answer. Not yet tried with a real chat.
 - It remembers your answers until you say “reset” or quit it: which browser, where to
   search, where you write to somebody. “Remember it forever” keeps them in
   `~/Library/Application Support/Cue/memory.json`. “Remember forever that my sister
@@ -64,7 +77,7 @@ It only uses open models that run on this Mac, in Ollama.
   click on the icon opens its menu.
 - The Cue shortcut on your Desktop opens it. `install.sh` can put it there.
 - Esc: stop, while it works.
-- Without AI: "open Notes", "open youtube.com", "click Search", "scroll down".
+- Without AI: "open Notes", "open example.com", "click Search", "scroll down".
 - With AI: everything else. It uses qwen3.5:4b. Pick another
   open model at the top of the window or in Settings; it downloads the ones you
   don't have. The 9b models need about 8 GB of free memory.
@@ -74,9 +87,15 @@ It only uses open models that run on this Mac, in Ollama.
 - `app/Core.swift` the AI loop, approvals and simple commands. Tested.
 - `app/Dialog.swift` asks for what's missing. `app/Talk.swift` searching, scrolling,
   messages and short replies. No AI in either. Tested.
+- `app/Known.swift` finds your browsers and apps, and websites by name. No website or browser
+  is named in the code. `app/Recipes.swift` tells the AI how to work in a kind of app.
+- `app/Play.swift` music and movies, `app/Rooms.swift` chats with an AI, `app/Undo.swift`,
+  `app/Posts.swift` posts. `app/Plan.swift` splits big tasks into steps.
+- `app/Wake.swift` waits for “Hey Cue”
 - `app/Pages.swift` scrolls and reads chats in real apps
 - `app/MacHands.swift` presses, types, opens apps and reads text
 - `app/Voice.swift` hearing and speaking, with what macOS has built in
+- `app/Ears.swift` makes the raw microphones usable while another app is in a call
 - `app/Look.swift` the colors and the moving sound bars
 - `app/Model.swift`, `app/App.swift` the window, menus and shortcuts
 - `app/Setup.swift` the guided setup
@@ -104,7 +123,7 @@ It only uses open models that run on this Mac, in Ollama.
     bash test.sh        the agent's decisions (seconds)
     bash test.sh mac    presses and types in a test window of its own
     bash test.sh ai     gives the model 12 tasks on a pretend Mac
-    bash test.sh eval   37 hard tasks on a pretend Mac, and a score to compare changes
+    bash test.sh eval   52 hard tasks on a pretend Mac, and a score to compare changes
     bash test.sh collect qwen3.5:4b 5   clean training steps from 5 new worlds
     bash test.sh check  checks the training file
     bash test.sh hard   real apps: web (a test page), code (VS Code) or apps

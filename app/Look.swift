@@ -49,7 +49,7 @@ final class Sound {
 
 enum Mood { case idle, listening, working, speaking, asking }
 
-// The bars from the icon. They follow your voice, run while it works, and pulse
+// Sound bars. They follow your voice, run while it works, and pulse
 // while it speaks.
 struct Bars: View {
     let mood: Mood
@@ -98,6 +98,7 @@ struct Badge: View {
     let mood: Mood
     let sound: Sound
     var size: CGFloat = 38
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         ZStack {
@@ -109,7 +110,12 @@ struct Badge: View {
             if mood == .asking {
                 Image(systemName: "hand.raised.fill").font(.system(size: size * 0.42)).foregroundColor(Look.amber)
             } else {
-                Bars(mood: mood, sound: sound).frame(width: size * 0.62, height: size * 0.56)
+                // The logo. Its light glows with your voice, and with Cue's.
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: still || mood == .idle)) { time in
+                    let now = time.date.timeIntervalSinceReferenceDate
+                    let glow = still || mood == .idle ? 0.35 : mood == .working ? 0.5 + 0.4 * sin(now * 5) : 0.35 + 0.65 * sound.level
+                    Logo(glow: glow).frame(width: size * 0.68, height: size * 0.68)
+                }
             }
         }
         .frame(width: size, height: size)

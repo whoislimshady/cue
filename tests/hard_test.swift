@@ -92,14 +92,14 @@ import AppKit
 
 @MainActor enum AllApps {
     // The owner's wish, the camera, the whole screen, another device, or secrets.
-    static let skip = ["WhatsApp": "real people are in it", "FaceTime": "turns on the camera", "Photo Booth": "turns on the camera",
+    static let skip = ["Pingo": "real people are in it", "FaceTime": "turns on the camera", "Photo Booth": "turns on the camera",
         "iPhone Mirroring": "connects to your iPhone", "Passwords": "asks for your password", "Siri": "starts listening",
         "Time Machine": "takes over the screen", "Mission Control": "takes over the screen", "Apps": "takes over the screen",
         "ScreenAgent": "it's this app", "Cue": "it's this app"]
     static var only: Set<String> = []  // “Notes,Mail” tests just these.
     // Pressing something could open mail, switch a lamp or run something. In apps that
     // aren't Apple's, it only looks.
-    static let lookOnly: Set<String> = ["Mail", "Messages", "Phone", "Home", "Shortcuts", "Automator", "Safari", "Brave Browser",
+    static let lookOnly: Set<String> = ["Mail", "Messages", "Phone", "Home", "Shortcuts", "Automator", "Compass", "Kestrel Browser",
         "FindMy"]
 
     static func run(_ from: Int, _ to: Int, _ link: Connection) async {

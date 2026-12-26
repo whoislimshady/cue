@@ -311,6 +311,9 @@ struct SettingsView: View {
                     Text("English (US)").tag("en-US")
                     Text("Hindi").tag("hi-IN")
                 }
+                Toggle("Wait for “Hey Cue”", isOn: $model.wakes).tint(Look.accent)
+                Text(model.wakeTrouble.isEmpty ? "It listens on this Mac only and keeps nothing until you say it. macOS shows the orange microphone dot." : model.wakeTrouble)
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 Toggle("Speak answers aloud", isOn: $model.speaks).tint(Look.accent)
                 Toggle("Keep a small card on the screen when I close the window", isOn: $model.keepsCard)
                 note(Listener.isPrivate(model.language)
@@ -470,6 +473,7 @@ private var shortcutPressed: (UInt32) -> Void = { _ in }
         item.button?.toolTip = "Cue"
         for (title, action) in [
             ("Open or close (Shift+Option+Space)", #selector(toggle)), ("Talk (Option+Space)", #selector(talk)),
+            ("Wait for “Hey Cue”", #selector(toggleWake)),
             ("Setup…", #selector(showSetup)), ("Quit", #selector(quit)),
         ] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -493,6 +497,11 @@ private var shortcutPressed: (UInt32) -> Void = { _ in }
             self.bar.orderFrontRegardless()
         }
         model.isSeen = { [weak self] in self.map { $0.bar.isVisible || $0.card.isVisible } ?? false }
+        model.called = { [weak self] in
+            guard let self = self, !self.bar.isVisible, !self.card.isVisible else { return }
+            self.placeCard(on: NSScreen.main)
+            self.card.orderFrontRegardless()
+        }
         model.answered = { [weak self] in
             guard let self = self, self.fromCard else { return }
             self.fromCard = false
@@ -574,9 +583,12 @@ private var shortcutPressed: (UInt32) -> Void = { _ in }
         card.invalidateShadow()
     }
 
+    @objc private func toggleWake() { model.wakes.toggle() }
+
     @objc private func iconClicked() {
         let event = NSApp.currentEvent
         guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return toggle() }
+        menu.items.first { $0.action == #selector(toggleWake) }?.state = model.wakes ? .on : .off
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil

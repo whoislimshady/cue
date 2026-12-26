@@ -61,7 +61,7 @@ struct CardView: View {
         case .speaking: return "Speaking…"
         case .working: return model.status.isEmpty ? "Working…" : model.status
         case .asking: return "Waiting for your OK"
-        case .idle: return model.status.isEmpty ? "Ready. ⌥ Space to talk" : model.status
+        case .idle: return model.status.isEmpty ? (model.wakes ? "Say “Hey Cue”" : "Ready. ⌥ Space to talk") : model.status
         }
     }
 
@@ -103,6 +103,7 @@ struct CardButton: View {
 // the app's icon.
 struct Logo: View {
     var plain = false  // One color, for the menu bar.
+    var glow = 0.38
 
     var body: some View {
         GeometryReader { area in
@@ -116,8 +117,8 @@ struct Logo: View {
                     .stroke(ink, style: StrokeStyle(lineWidth: s * 0.156, lineCap: .round))
                     .frame(width: s * 0.68, height: s * 0.68)
                 if !plain {
-                    Circle().fill(Color(red: 1, green: 0.72, blue: 0.3).opacity(0.38))
-                        .frame(width: s * 0.37, height: s * 0.37).blur(radius: s * 0.058).offset(x: s * 0.34)
+                    Circle().fill(Color(red: 1, green: 0.72, blue: 0.3).opacity(min(1, glow)))
+                        .frame(width: s * (0.30 + 0.18 * glow), height: s * (0.30 + 0.18 * glow)).blur(radius: s * 0.058).offset(x: s * 0.34)
                 }
                 Circle().fill(light).frame(width: s * 0.19, height: s * 0.19).offset(x: s * 0.34)
             }

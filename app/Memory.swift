@@ -70,6 +70,8 @@ final class Memory {
         case "browser": return "\(Dialog.short(value)) for websites"
         case "app": return "\(value) for \(parts.last!.capitalized)"
         case "name": return "\(value) when you say \(parts.last!.split(separator: "|")[0].capitalized)"
+        case "play": return "\(value) for \(parts.last! == "any" ? "playing things" : parts.last!)"
+        case "room": return "\(value) for your sessions"
         case "search": return value == "here" ? "searching in \(parts.last!) itself" : "searching on the \(value == "internet" ? value : value.capitalized) from \(parts.last!)"
         default: return value
         }
@@ -112,6 +114,7 @@ final class Memory {
         case .reset:
             memory.reset()
             topic = nil
+            lastDone = .nothing
             history = []
             pending = nil
             chat = nil
@@ -141,7 +144,7 @@ final class Memory {
         return .finished("OK, I'll remember: \(what.joined(separator: ", ")).")
     }
 
-    // “My browser is Brave” and “I message Asha on WhatsApp” answer Cue's own questions.
+    // “My browser is Kestrel” and “I message Asha on Pingo” answer Cue's own questions.
     private func choice(in fact: String) -> (String, String)? {
         let words = Set(Policy.words(fact))
         if let browser = Dialog.choice(fact, hands.browsers()), !words.isDisjoint(with: ["browser", "websites", "website", "sites", "web", "internet"]) {
@@ -166,12 +169,12 @@ final class Memory {
         return result
     }
 
-    // “Open LinkedIn”, and then only “scroll”: that's about LinkedIn, also if another
+    // “Open Worklane”, and then only “scroll”: that's about Worklane, also if another
     // app is in front by now. After ten minutes, it's about what's in front.
     struct Topic: Equatable { var name: String, app: String, at: Date }
 
     private func isShown(_ topic: Topic, _ screen: Screen) -> Bool {
-        screen.app == topic.app && (topic.name == topic.app || !Hints.browsers.contains(screen.bundle) || screen.window.lowercased().contains(topic.name.lowercased()))
+        screen.app == topic.app && (topic.name == topic.app || !Recipes.isBrowser(screen) || screen.window.lowercased().contains(topic.name.lowercased()))
     }
     func backToTopic() async {
         guard let topic = topic, now().timeIntervalSince(topic.at) < 600, let screen = try? await look(), !isShown(topic, screen) else { return }

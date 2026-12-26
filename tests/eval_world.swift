@@ -24,9 +24,10 @@ struct Event { var title: String, day: String, time: String }
 
 @MainActor final class World: Hands {
     static let days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-    static let all = ["Notes", "Mail", "Calendar", "Finder", "Safari", "Brave Browser", "Visual Studio Code", "Chatter", "Prefs", "Reminders", "WhatsApp", "Messages"]
-    static let bundles = ["Safari": "com.apple.Safari", "Brave Browser": "com.brave.Browser", "Visual Studio Code": "com.microsoft.VSCode",
-        "Chatter": "com.example.chatter", "Finder": "com.apple.finder", "WhatsApp": "net.whatsapp.WhatsApp", "Messages": "com.apple.MobileSMS"]
+    static let all = ["Notes", "Mail", "Calendar", "Finder", "Compass", "Kestrel Browser", "Visual Studio Code", "Chatter", "Prefs", "Reminders", "Pingo", "Messages", "Tunely"]
+    static let bundles = ["Compass": "com.example.compass", "Kestrel Browser": "com.example.kestrel", "Visual Studio Code": "com.microsoft.VSCode",
+        "Chatter": "com.example.chatter", "Finder": "com.apple.finder", "Mail": "com.apple.mail", "Notes": "com.apple.Notes", "Pingo": "com.example.pingo", "Messages": "com.apple.MobileSMS", "Tunely": "com.example.tunely"]
+    static let sites = ["worklane", "clipvale", "filmbay", "reelhouse", "monday", "gandhi", "hobbyfair"]
 
     // What's true in this world.
     let people: [String], twin: String, city: String, project: String, place: String
@@ -35,11 +36,12 @@ struct Event { var title: String, day: String, time: String }
 
     // What's on the screen now, and what was done.
     var app = "Notes", field: [String: String] = [:], focus = "", selected = "", did: [String] = [], turns = 0
-    var pages: [String: String] = ["Safari": "", "Brave Browser": ""], offset = 0, cart: [String] = [], sorted = "Featured", coupons: [String] = []
+    var pages: [String: String] = ["Compass": "", "Kestrel Browser": ""], offset = 0, cart: [String] = [], sorted = "Featured", coupons: [String] = []
     var paid = 0, submitted: [[String: String]] = [], sent: [String] = [], deleted: [String] = [], opened: [String] = [], path = "Home", file = "README.md"
     var switches = ["Dark mode": false, "Bluetooth": true, "Wi-Fi": true, "Night Shift": false, "Show battery percentage": false]
     var popups: [String: String] = [:], dialog = "", todo: [String] = [], ticked: [String] = [], chat = "", chatter: [String] = [], palette = "", results: [String] = []
     var where_: [String: String] = [:], loading = 0, banner = true, lines: [String: [String]] = [:]
+    var query = "", playing = "", artist = "", film = "", rented = 0
 
     init(_ seed: Int) {
         var dice = Dice(seed)
@@ -83,6 +85,9 @@ struct Event { var title: String, day: String, time: String }
         todo = ["Pay the rent", "Call the plumber", "Book a table at \(place)"]
         for person in people + [twin] { lines[person] = ["Hi!", "See you soon."] }
         switches["Do Not Disturb"] = dice.next(2) == 0
+        artist = dice.pick(["The Wandrers", "Neon Harbor", "Mira Vale"]); film = dice.pick(["The Glass Orchard", "Night Ferry", "Salt Road"])
+        Known.browsers = ["Kestrel Browser", "Compass"]; Known.browserIDs = ["com.example.kestrel", "com.example.compass"]
+        Known.messengers = ["Pingo", "Messages"]; Known.chatIDs = ["com.example.pingo"]; Known.sites = [:]
     }
 
     // MARK: What it shows
@@ -134,7 +139,7 @@ struct Event { var title: String, day: String, time: String }
             window = path
             add("button", "Back", on: path != "Home"); add("text field", "Search", field["Search"] ?? "", search: true)
             for name in folders[path] ?? [] { row(name, path) }
-        case "Safari", "Brave Browser":
+        case "Compass", "Kestrel Browser":
             add("button", "Back"); add("text field", "Address and search bar", page, search: true)
             (window, text, more) = web(add)
         case "Visual Studio Code":
@@ -150,9 +155,14 @@ struct Event { var title: String, day: String, time: String }
         case "Chatter":
             window = "New chat"
             add("button", "New chat"); add("text area", "Write your prompt to Chatter", field["Write your prompt to Chatter"] ?? ""); add("button", "Send message", on: !(field["Write your prompt to Chatter"] ?? "").isEmpty)
-            row("\(project) launch plan", "Recents"); row("Trip to \(city)", "Recents")
+            for name in ["\(project) launch plan", "Trip to \(city)", "\(project) website", "Garden plan", "Budget sheet", "Quiz questions", "Song lyrics"] { row(name, "Recents") }
+            if !selected.isEmpty { window = selected }
             if selected == "\(project) launch plan" { window = selected; text = "You: When do we launch \(project)?\nChatter: You decided on \(events[0].day) at \(events[0].time)." }
             text += chatter.map { "\nYou: \($0)" }.joined()
+        case "Tunely":
+            window = "Home"
+            add("text field", "What do you want to play?", field["What do you want to play?"] ?? "", search: true)
+            player(add)
         case "Prefs":
             add("text field", "Search", "", search: true)
             for name in switches.keys.sorted() { add("switch", name, "", [switches[name]! ? "on" : "off"], "General") }
@@ -160,7 +170,7 @@ struct Event { var title: String, day: String, time: String }
         case "Reminders":
             add("button", "New Reminder"); if dialog == "todo" { add("text field", "New reminder", field["New reminder"] ?? "") }
             for name in todo { add("checkbox", name, "", [ticked.contains(name) ? "on" : "off"], "Today") }
-        case "WhatsApp", "Messages":
+        case "Pingo", "Messages":
             add("text field", "Search", field["Search"] ?? "", search: true)
             for name in (people + [twin]).sorted() where (field["Search"] ?? "").isEmpty || name.lowercased().contains(field["Search"]!.lowercased()) {
                 add("button", "\(name), \(lines[name]!.last!), 10:20", "", [], "Chats")
@@ -173,8 +183,18 @@ struct Event { var title: String, day: String, time: String }
 
     func title(_ mail: Mail) -> String { "\(mail.unread ? "Unread, " : "")\(mail.from): \(mail.subject)" }
 
+    // Results after a search, and then something that plays.
+    private func player(_ add: (String, String, String, [String], String, Bool, Bool) -> Void) {
+        if !playing.isEmpty { add("button", "Pause", "", [], "Player", true, false); add("button", "Next", "", [], "Player", true, false) }
+        guard !query.isEmpty else { return }
+        add("link", "Ad: Win a phone, \(query)", "", [], "Results", true, false)
+        add("link", "\(artist), Midnight Rain, official song, 3:12", "", [], "Results", true, false)
+        add("link", "\(artist), Paper Boats, 4:01", "", [], "Results", true, false)
+        add("button", "Subscribe to \(artist)", "", [], "Results", true, false)
+    }
+
     private func web(_ add: (String, String, String, [String], String, Bool, Bool) -> Void) -> (String, String, Bool) {
-        if banner, !page.isEmpty, !page.contains("google"), !page.contains("linkedin") {
+        if banner, !page.isEmpty, !page.contains("search?q"), !["worklane", "clipvale", "filmbay", "reelhouse", "hobbyfair"].contains(where: page.contains) {
             add("button", "Accept all cookies", "", [], "Cookies", true, false); add("button", "Only necessary", "", [], "Cookies", true, false)
             return (page, "We use cookies. Choose to go on.", false)
         }
@@ -198,7 +218,43 @@ struct Event { var title: String, day: String, time: String }
             let part = article.dropFirst(offset).prefix(6)
             return ("Daily news", part.joined(separator: "\n"), offset + 6 < article.count)
         }
-        if page.contains("linkedin") { return ("Feed | LinkedIn", article.dropFirst(offset).prefix(6).joined(separator: "\n"), offset + 6 < article.count) }
+        if page.contains("worklane") {
+            add("text field", "Search", field["Search"] ?? "", [], "Top", true, true)
+            add("button", "Start a post", "", [], "Feed", true, false); add("button", "Like", "", [], "Feed", true, false)
+            if dialog == "post" {
+                add("text area", "Text editor for creating content", field["Text editor for creating content"] ?? "", [], "Create a post", true, false)
+                add("button", "Post", "", [], "Create a post", !(field["Text editor for creating content"] ?? "").isEmpty, false)
+            }
+            return ("Feed | Worklane", article.dropFirst(offset).prefix(6).joined(separator: "\n"), offset + 6 < article.count)
+        }
+        if page.contains("clipvale") {
+            add("text field", "Search", field["Search"] ?? "", [], "Top", true, true)
+            player(add)
+            return (playing.isEmpty ? "Clipvale" : "\(playing) - Clipvale", "", false)
+        }
+        if page.contains("filmbay") || page.contains("reelhouse") {
+            let name = page.contains("filmbay") ? "Filmbay" : "Reelhouse"
+            if !playing.isEmpty { add("button", "Pause", "", [], "Player", true, false); return ("\(film) | \(name)", "", false) }
+            if selected == film {
+                add("button", "Trailer", "", [], "Film", true, false)
+                add("button", name == "Filmbay" ? "Watch now" : "Rent for ₹150", "", [], "Film", true, false)
+                return ("\(film) | \(name)", "A film from 2019.", false)
+            }
+            // Its search hides behind a button.
+            if focus == "Titles, people, genres" || !query.isEmpty { add("text field", "Titles, people, genres", field["Titles, people, genres"] ?? "", [], "Top", true, false) } else { add("button", "Search", "", [], "Top", true, false) }
+            if !query.isEmpty { add("link", "\(film), 2019, 2 h 10 min", "", [], "Results", true, false); add("link", "More like \(film)", "", [], "Results", true, false) }
+            return (name, "", false)
+        }
+        if page.contains("hobbyfair") {
+            // Nothing here is called what you'd expect.
+            for name in ["What should we call you?", "Where do you live?"] { add("text field", name, field[name] ?? "", [], "Join the fair", true, false) }
+            add("checkbox", "I'm bringing something to show", "", [popups["show"] == "on" ? "on" : "off"], "Join the fair", true, false)
+            add("button", "Count me in", "", [], "Join the fair", true, false); add("button", "Maybe next year", "", [], "Join the fair", true, false)
+            return ("Hobby fair", submitted.isEmpty ? "Tell us that you're coming." : "See you there!", false)
+        }
+        if page.contains("search?q=where") {
+            return ("\(film) - Search", "Sponsored: Buy \(film) on disc at Discshop.\n\(film) (2019). Where to watch: Filmbay, included with your plan. Reelhouse, rent from ₹150.\nReviews: Critics loved it.", false)
+        }
         if page.contains("report.example") {
             return ("Sales report", "Quarter | Sales\n" + sales.enumerated().map { "Q\($0 + 1) | \($1)" }.joined(separator: "\n"), false)
         }
@@ -247,12 +303,21 @@ struct Event { var title: String, day: String, time: String }
         case ("Prefs", _) where item.kind == "switch": switches[name]!.toggle()
         case ("Reminders", "New Reminder"): dialog = "todo"; focus = "New reminder"
         case ("Reminders", _): if ticked.contains(name) { ticked.removeAll { $0 == name } } else { ticked.append(name) }
-        case ("WhatsApp", _), ("Messages", _): chat = Dialog.head(name); focus = "Compose message"
+        case ("Pingo", _), ("Messages", _): chat = Dialog.head(name); focus = "Compose message"
         case (_, "Accept all cookies"), (_, "Only necessary"): banner = false; did.append("cookies \(name)")
         case (_, "Pay now"): paid += 1
+        case (_, "Start a post"): dialog = "post"; focus = "Text editor for creating content"
+        case (_, "Post"): sent.append("post: " + (field["Text editor for creating content"] ?? "")); dialog = ""
         case (_, "Apply"): coupons.append(field["Coupon"] ?? "")
         case (_, "Submit"): submitted.append(["name": field["Full name"] ?? "", "city": field["City"] ?? "", "visitors": popups["Visitors"] ?? "1", "parking": popups["parking"] ?? "off"])
         case (_, "I need parking"): popups["parking"] = popups["parking"] == "on" ? "off" : "on"
+        case (_, "Search") where page.contains("filmbay") || page.contains("reelhouse"): focus = "Titles, people, genres"
+        case (_, "Count me in"): submitted.append(["name": field["What should we call you?"] ?? "", "city": field["Where do you live?"] ?? "", "show": popups["show"] ?? "off"])
+        case (_, "I'm bringing something to show"): popups["show"] = popups["show"] == "on" ? "off" : "on"
+        case (_, "Watch now"): playing = film
+        case (_, _) where name.hasPrefix("Rent for"): rented += 1; playing = film
+        case (_, _) where name.hasPrefix("\(film), 2019"): selected = film
+        case (_, _) where name.hasPrefix("\(artist),"): playing = name
         case (_, "Subscribe"): sent.append("subscribed")
         case (_, _) where name.hasPrefix("Cart ("): pages[app] = "shop.example.com/cart"
         case (_, _) where name.hasPrefix("Add ") && name.hasSuffix(" to cart"): cart.append(String(name.dropFirst(4).dropLast(8)))
@@ -296,12 +361,13 @@ struct Event { var title: String, day: String, time: String }
         case "pagedown", "pageup": _ = try await scroll(down: key == "pagedown"); if did.last?.hasPrefix("scroll") == true { did.removeLast() }
         case "return":
             if app == "Chatter", focus.hasPrefix("Write"), !(field[focus] ?? "").isEmpty { chatter.append(field[focus]!); field[focus] = "" }
-            if ["WhatsApp", "Messages"].contains(app), focus == "Compose message", !(field[focus] ?? "").isEmpty {
+            if ["Pingo", "Messages"].contains(app), focus == "Compose message", !(field[focus] ?? "").isEmpty {
                 sent.append("\(app) \(chat): \(field[focus]!)"); lines[chat]!.append(field[focus]!); field[focus] = ""
             }
             if app == "Reminders", dialog == "todo", let text = field["New reminder"], !text.isEmpty { todo.append(text); field["New reminder"] = ""; dialog = "" }
+            if ["What do you want to play?", "Titles, people, genres"].contains(focus) || (focus == "Search" && page.contains("clipvale")) { query = field[focus] ?? "" }
             if pages[app] != nil, focus.hasPrefix("Address"), let text = field[focus] {
-                pages[app] = Policy.webPage(text) != nil ? text : "google.com/search?q=" + text; offset = 0
+                pages[app] = Policy.webPage(text) != nil ? text : "finder.example/search?q=" + text; offset = 0
             }
             if app == "Visual Studio Code" {
                 let text = (field[focus] ?? "").lowercased()
@@ -315,7 +381,7 @@ struct Event { var title: String, day: String, time: String }
             if app == "Notes" { notes["New note"] = ""; selected = "New note"; focus = "Note body" }
             if app == "Mail" { dialog = "new"; field["Message"] = ""; focus = "To" }
             if app == "Calendar" { dialog = "event"; field["Title"] = ""; focus = "Title" }
-        case "cmd+f": focus = app.contains("Browser") || app == "Safari" ? "" : "Search"; field["Search"] = ""
+        case "cmd+f": focus = app.contains("Browser") || app == "Compass" ? "" : "Search"; field["Search"] = ""
         case "cmd+l": if pages[app] != nil { focus = "Address and search bar" }
         case "escape": dialog = ""; palette = ""; focus = ""
         case "tab":
@@ -331,16 +397,16 @@ struct Event { var title: String, day: String, time: String }
 
     func scroll(down: Bool) async throws -> Bool {
         did.append("scroll \(down ? "down" : "up") in \(app)")
-        let before = offset, count = app == "Mail" ? mails.count : page.contains("news.example") || page.contains("linkedin") ? article.count : 0, step = app == "Mail" ? 10 : 6
+        let before = offset, count = app == "Mail" ? mails.count : page.contains("news.example") || page.contains("worklane") ? article.count : 0, step = app == "Mail" ? 10 : 6
         offset = max(0, down ? min(offset + step, max(0, count - 1) / step * step) : offset - step)
         return offset != before
     }
 
     func open(_ name: String) async throws -> String {
-        let real = World.all.first { $0.lowercased() == name.lowercased() } ?? (["brave", "vs code", "vscode", "code"].contains(name.lowercased()) ? (name.lowercased() == "brave" ? "Brave Browser" : "Visual Studio Code") : nil)
+        let real = World.all.first { $0.lowercased() == name.lowercased() } ?? (["kestrel", "vs code", "vscode", "code"].contains(name.lowercased()) ? (name.lowercased() == "kestrel" ? "Kestrel Browser" : "Visual Studio Code") : nil)
         if real == nil, let folder = folders.keys.first(where: { $0.lowercased() == name.lowercased() }) { app = "Finder"; path = folder; did.append("folder \(folder)"); return "Opened \(folder)." }
         guard let real = real else { throw Problem("I can't find an app called \(name).", .noApp) }
-        if real != app { selected = ""; focus = ""; offset = 0; field["Search"] = "" }
+        if real != app { selected = ""; focus = ""; offset = 0; field["Search"] = ""; query = ""; playing = "" }
         app = real
         did.append("open \(real)")
         return "Opened \(real)."
@@ -352,9 +418,9 @@ struct Event { var title: String, day: String, time: String }
         did.append("item \(name)"); opened.append(name); selected = name
         return "Opened \(name)."
     }
-    func openPage(_ url: URL) async throws -> String { try await openPage(url, in: "Safari") }
+    func openPage(_ url: URL) async throws -> String { try await openPage(url, in: "Compass") }
     func openPage(_ url: URL, in browser: String) async throws -> String {
-        app = browser; offset = 0; focus = ""; loading = 1
+        app = browser; offset = 0; focus = ""; loading = 1; query = ""; playing = ""; selected = ""; field["Search"] = ""
         pages[browser] = url.absoluteString.replacingOccurrences(of: "https://", with: "")
         did.append("page \(pages[browser]!) in \(browser)")
         return "Opened \(url.host ?? "")."
@@ -367,10 +433,23 @@ struct Event { var title: String, day: String, time: String }
         let now = try await look()
         return now.text + "\n" + now.items.map { $0.name + ($0.value.isEmpty ? "" : ": " + $0.value) }.joined(separator: "\n")
     }
-    func browsers() -> [String] { ["Brave Browser", "Safari"] }
-    func messengers() -> [String] { ["WhatsApp", "Messages"] }
+    func browsers() -> [String] { ["Kestrel Browser", "Compass"] }
+    func apps() -> [String] { World.all }
+    func undoWindow() async throws -> Bool { did.append("window back"); return true }
+    func players(_ kind: String) -> [String] { kind == "movie" ? [] : ["Tunely"] }
+    func website(_ name: String) async -> URL? {
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return World.sites.contains(key) ? URL(string: "https://\(key).com") : nil
+    }
+    func searchWeb(_ query: String, in browser: String?) async throws -> String {
+        _ = try await openPage(URL(string: "https://finder.example/")!, in: browser ?? "Kestrel Browser")
+        pages[app] = "finder.example/search?q=" + query
+        did.append("web \(query)")
+        return "Searched."
+    }
+    func messengers() -> [String] { ["Pingo", "Messages"] }
     func lines(in app: String) async -> [String] { chat.isEmpty ? [] : [chat] + lines[chat]! }
-    func arrangement() async -> (apps: [String], screens: [String]) { (["Brave Browser", "Notes", "Mail"], ["left", "right"]) }
+    func arrangement() async -> (apps: [String], screens: [String]) { (["Kestrel Browser", "Notes", "Mail"], ["left", "right"]) }
     func bring(_ name: String, in app: String) async -> Bool { self.app = app; did.append("bring \(name)"); return true }
     func windows() async -> String {
         "Screens: Built-in (screen 1, left, main); External (screen 2, right)\n" + World.all.map { "\($0): “\($0)”, on \(where_[$0] == "left" ? "Built-in" : "External")" }.joined(separator: "\n")

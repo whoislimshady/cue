@@ -5,6 +5,7 @@ import ApplicationServices
 @MainActor final class MacHands: Hands {
     private(set) var target: NSRunningApplication?
     private var controls: [Control] = []
+    var lastWindow: (window: OpenWindow, frame: CGRect)?  // For “undo that”.
     // Gives the keyboard back to the app before anything is pressed or typed.
     var willAct: () -> Void = {}
 
@@ -86,7 +87,7 @@ import ApplicationServices
                     isSearch: control.isSearch)
             },
             text: result.text, menus: menus?.titles ?? [], openApps: open,
-            pageMissing: Hints.browsers.contains(app.bundleIdentifier ?? "") && !result.hasPage)
+            pageMissing: Known.browserIDs.contains(app.bundleIdentifier ?? "") && !result.hasPage)
     }
 
     // Browsers and Electron apps need a moment to start sharing their content.
@@ -149,14 +150,81 @@ import ApplicationServices
         return "Opened \(url.host ?? "the page")."
     }
 
+    // Browsers are the apps that open both web links and web pages. The usual one first.
+    private var foundBrowsers: (apps: [(name: String, url: URL)], at: TimeInterval)?
     private func browserApps() -> [(name: String, url: URL)] {
-        let usual = URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+        if let found = foundBrowsers, MacHands.time - found.at < 300 { return found.apps }
+        guard let link = URL(string: "https://example.com") else { return [] }
+        let pages = NSWorkspace.shared.urlsForApplications(toOpen: .html)
         var apps: [(name: String, url: URL)] = []
-        for case let url? in [usual] + Hints.browsers.sorted().map({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
-            let name = url.deletingPathExtension().lastPathComponent
-            if !apps.contains(where: { $0.name == name }) { apps.append((name, url)) }
+        for url in [NSWorkspace.shared.urlForApplication(toOpen: link)].compactMap({ $0 }) + NSWorkspace.shared.urlsForApplications(toOpen: link) where pages.contains(url) {
+            let name = url.deletingPathExtension().lastPathComponent, id = Bundle(url: url)?.bundleIdentifier ?? ""
+            if !Policy.blocked.contains(id), !apps.contains(where: { $0.name == name }) { apps.append((name, url)) }
         }
+        foundBrowsers = (apps, MacHands.time)
+        Known.browsers = apps.map(\.name)
+        Known.browserIDs = Set(apps.compactMap { Bundle(url: $0.url)?.bundleIdentifier })
         return apps
+    }
+
+    struct Installed { let name: String, id: String, category: String, url: URL, messages: Bool, links: Bool }
+    private var foundApps: (apps: [Installed], at: TimeInterval)?
+    func installedApps() -> [Installed] {
+        if let found = foundApps, MacHands.time - found.at < 300 { return found.apps }
+        var apps: [Installed] = []
+        for folder in MacHands.folders {
+            for file in ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted() where file.hasSuffix(".app") {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent(file)
+                guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, !Policy.blocked.contains(id) else { continue }
+                let info = bundle.infoDictionary ?? [:]
+                apps.append(Installed(name: String(file.dropLast(4)), id: id, category: (info["LSApplicationCategoryType"] as? String ?? "").replacingOccurrences(of: "public.app-category.", with: ""), url: url,
+                    messages: (info["NSUserActivityTypes"] as? [String] ?? []).contains { $0.contains("Message") }, links: info["CFBundleURLTypes"] != nil))
+            }
+        }
+        foundApps = (apps, MacHands.time)
+        // Apps for talking to people. In those, a return can send something.
+        Known.chatIDs = Set(apps.filter { $0.messages || $0.category == "social-networking" || $0.category == "business" }.map(\.id))
+        Known.messengers = MacHands.chats(apps).map(\.name)
+        return apps
+    }
+    // Calling isn't writing, so an app for calls only counts if it says that it sends messages.
+    static func chats(_ apps: [Installed]) -> [Installed] { apps.filter { $0.messages || ($0.category == "social-networking" && !$0.id.hasPrefix("com.apple.")) } }
+
+    func apps() -> [String] { installedApps().map(\.name) }
+
+    // Apps that play, and that take links: an app for making music doesn't.
+    func players(_ kind: String) -> [String] {
+        let kinds = kind == "music" ? ["music"] : kind == "any" ? ["music", "video"] : ["video"]
+        let all = installedApps().filter { kinds.contains($0.category) && $0.links }.map(\.name)
+        return all.filter(running) + all.filter { !running($0) }
+    }
+
+    // Asks whether there's a website by that name. Only the name itself goes out.
+    func website(_ name: String) async -> URL? {
+        let key = name.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        guard !key.isEmpty, key.count < 40 else { return nil }
+        for end in ["com", "org", "in"] {
+            guard let url = URL(string: "https://www.\(key).\(end)") else { continue }
+            var request = URLRequest(url: url, timeoutInterval: 5)
+            request.httpMethod = "HEAD"
+            // Some websites answer programs with an error. That's an answer too.
+            if let (_, reply) = try? await URLSession.shared.data(for: request), reply is HTTPURLResponse { return url }
+        }
+        return nil
+    }
+
+    // Types into the address bar, so it's the search engine that you picked in the browser.
+    func searchWeb(_ query: String, in browser: String?) async throws -> String {
+        guard let name = browser ?? browsers().first else { throw Problem("I can't find a browser.") }
+        _ = try await open(name)
+        _ = try await key("cmd+t")
+        try await Task.sleep(nanoseconds: 350_000_000)
+        _ = try await key("cmd+l")
+        try await Task.sleep(nanoseconds: 150_000_000)
+        // The space keeps the browser from completing it to a page that you've visited.
+        _ = try await type(query.replacingOccurrences(of: "\n", with: " ") + " ", into: nil)
+        _ = try await key("return")
+        return "Searched the web for “\(query)”."
     }
 
     func browsers() -> [String] {
@@ -423,12 +491,13 @@ import ApplicationServices
         return home.appendingPathComponent(words[0].capitalized)
     }
 
+    static var folders: [String] {
+        ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", FileManager.default.homeDirectoryForCurrentUser.path + "/Applications"]
+    }
+
     private static func installed(_ wanted: String) -> URL? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         var close: [URL] = []
-        for folder in ["/Applications", "/System/Applications", "/System/Applications/Utilities",
-            "/Applications/Utilities", home + "/Applications"]
-        {
+        for folder in folders {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             for file in names where file.hasSuffix(".app") {
                 let title = file.dropLast(4).lowercased()

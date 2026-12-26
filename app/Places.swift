@@ -147,7 +147,7 @@ enum Place {
         if title.count == 1 { return title[0] }
         let words = Set(Policy.words(wanted)).subtracting(["window", "the", "app", "my"])
         guard !words.isEmpty else { return nil }
-        // “Brave” is Brave Browser. That's its front window.
+        // “Kestrel” is Kestrel Browser. That's its front window.
         let apps = windows.indices.filter { words.isSubset(of: Policy.words(windows[$0].app)) }
         if let first = apps.first, Set(apps.map { windows[$0].app }).count == 1 { return first }
         let fits = windows.indices.filter { words.isSubset(of: Policy.words(windows[$0].app + " " + windows[$0].title)) }

@@ -190,10 +190,20 @@ struct Scan: @unchecked Sendable {
 
 // Chromium browsers share the page only with something that asks like this.
 func isChromium(_ pid: pid_t) -> Bool {
-    let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
-    return ["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac",
-        "company.thebrowser.Browser", "org.chromium.Chromium"].contains(id)
+    kindLock.lock()
+    defer { kindLock.unlock() }
+    if let known = chromium[pid] { return known }
+    guard let app = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+    // They bring a framework with their own name. Apps that only show a page inside
+    // use one of the two shared ones.
+    let parts = (try? FileManager.default.contentsOfDirectory(atPath: app.appendingPathComponent("Contents/Frameworks").path)) ?? []
+    let own = parts.filter { $0.hasSuffix(" Framework.framework") && !$0.hasPrefix("Electron") && !$0.hasPrefix("Chromium Embedded") }
+    let found = own.contains { FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Frameworks/\($0)/Resources/chrome_100_percent.pak").path) }
+    chromium[pid] = found
+    return found
 }
+private let kindLock = NSLock()
+private var chromium: [pid_t: Bool] = [:]
 
 // Once per app is enough. Asking again on every look costs time.
 private let wakeLock = NSLock()

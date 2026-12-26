@@ -1,12 +1,19 @@
 // Hearing and speaking, both with what macOS has built in.
 import AVFoundation
 import Speech
+import os
+
+// What the microphone is like. Never what was said.
+private let journal = Logger(subsystem: "local.screenagent.app", category: "listening")
 
 // Turns speech into text. It stops by itself when you stop talking. All of its
 // methods run on the main thread, and so do its answers.
 final class Listener {
     let sound: Sound
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    private var ears = Ears()
+    private var reopened = 0
+    private var changed: NSObjectProtocol?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var silence: Timer?
@@ -56,21 +63,8 @@ final class Listener {
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
         heard = ""
-
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw Problem("I can't find a microphone.")
-        }
-        let sound = self.sound
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-            let level = Listener.loudness(buffer)
-            DispatchQueue.main.async { sound.hear(level) }
-        }
-        tapped = true
-        engine.prepare()
-        try engine.start()
+        reopened = 0
+        try openMicrophone()
         waitForSilence(8)
 
         let mine = session
@@ -91,6 +85,47 @@ final class Listener {
                 }
             }
         }
+    }
+
+    // A new engine each time: the microphone's format changes when a call begins or ends.
+    private func openMicrophone() throws {
+        guard let request = request else { return }
+        closeMicrophone()
+        engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw Problem("I can't find a microphone.")
+        }
+        let sound = self.sound
+        let ears = Ears()
+        self.ears = ears
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            let voice = ears.mono(buffer)
+            request.append(voice)
+            let level = Listener.loudness(voice)
+            DispatchQueue.main.async { sound.hear(level) }
+        }
+        tapped = true
+        engine.prepare()
+        try engine.start()
+        journal.notice("microphone: \(format.channelCount) channels, \(format.sampleRate) Hz")
+        let mine = session
+        changed = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self = self, mine == self.session, !self.engine.isRunning, self.reopened < 4 else { return }
+            self.reopened += 1
+            do { try self.openMicrophone() } catch { self.end(.failure(error)) }
+        }
+    }
+
+    private func closeMicrophone() {
+        if let changed = changed { NotificationCenter.default.removeObserver(changed) }
+        changed = nil
+        guard tapped else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        tapped = false
+        journal.notice("closed. loudest \(self.ears.loudest), gain \(self.ears.gain), words \(self.heard.isEmpty ? "none" : "yes", privacy: .public)")
     }
 
     private static func loudness(_ buffer: AVAudioPCMBuffer) -> Double {
@@ -118,11 +153,7 @@ final class Listener {
         session += 1
         silence?.invalidate()
         silence = nil
-        if tapped {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            tapped = false
-        }
+        closeMicrophone()
         sound.quiet()
         request?.endAudio()
         task?.cancel()

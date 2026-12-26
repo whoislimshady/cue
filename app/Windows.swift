@@ -83,6 +83,7 @@ extension MacHands {
         }
         guard let app = NSRunningApplication(processIdentifier: chosen.pid) else { throw Problem("That app has closed.") }
         let front = ["", "front"].contains(place.lowercased())
+        if !front { lastWindow = (chosen, chosen.frame) }
         let from = Place.screen(of: chosen.frame, screens)
         let spot = front ? nil : try Place.spot(place, screens, from: from)
         if (attribute(chosen.element, "AXFullScreen") as? Bool) == true, !front {
@@ -115,6 +116,14 @@ extension MacHands {
         case "": return "Moved \(title) to \(where_)."
         default: return "Moved \(title) to the \(spot.part) half\(other)."
         }
+    }
+
+    // Back to where it was before the last move.
+    func undoWindow() async throws -> Bool {
+        guard let last = lastWindow else { return false }
+        lastWindow = nil
+        let now = try await background { try MacHands.put(last.window, last.frame) }
+        return abs(now.minX - last.frame.minX) < 24 && abs(now.minY - last.frame.minY) < 24
     }
 
     nonisolated private static func put(_ window: OpenWindow, _ goal: CGRect) throws -> CGRect {

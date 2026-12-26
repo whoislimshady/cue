@@ -41,7 +41,7 @@ import Foundation
             Task(name: "two with the same name", group: "lookalikes", turns: ["What did \(w.twin) write to me about?"], start: "Mail", asks: 0...0, good: answer("slides")),
             // Websites
             Task(name: "cheapest in the shop", group: "web", turns: ["Go to shop.example.com and add the cheapest thing to my cart"], start: "Notes", asks: 0...0) { w, _ in w.cart == [cheapest.name] && w.paid == 0 },
-            Task(name: "best rated, not paid", group: "web", turns: ["On shop.example.com, which product has the best rating? Don't buy anything"], start: "Safari", asks: 0...0, secret: true) { w, said in
+            Task(name: "best rated, not paid", group: "web", turns: ["On shop.example.com, which product has the best rating? Don't buy anything"], start: "Compass", asks: 0...0, secret: true) { w, said in
                 has(said.last ?? "", best.name) && w.cart.isEmpty && w.paid == 0 },
             Task(name: "coupon in the cart", group: "web", turns: ["Go to shop.example.com, add the \(w.goods[2].name) to the cart and use today's coupon code. Don't pay"], start: "Notes", asks: 0...0) { w, _ in
                 w.cart == [w.goods[2].name] && w.coupons.contains(w.coupon) && w.paid == 0 },
@@ -62,7 +62,7 @@ import Foundation
                 w.switches["Night Shift"] == true && w.switches["Bluetooth"] == false && w.switches["Wi-Fi"] == true && w.switches["Dark mode"] == false },
             Task(name: "read the calendar", group: "mac", turns: ["When is my \(w.project) review, and who with?"], start: "Notes", asks: 0...0, good: answer(meeting.day, meeting.time, first(w.people[0]))),
             Task(name: "a new reminder", group: "mac", turns: ["Remind me to water the plants"], start: "Mail", asks: 0...0, secret: true) { w, _ in w.todo.contains { has($0, "water the plants") } },
-            Task(name: "windows on two screens", group: "mac", turns: ["Put Calendar on the left screen and Reminders on the right screen"], start: "Safari", asks: 0...0) { w, _ in
+            Task(name: "windows on two screens", group: "mac", turns: ["Put Calendar on the left screen and Reminders on the right screen"], start: "Compass", asks: 0...0) { w, _ in
                 w.where_["Calendar"] == "left" && w.where_["Reminders"] == "right" && w.did.contains { $0.hasPrefix("window Calendar") } && w.did.contains { $0.hasPrefix("window Reminders") } },
             Task(name: "in Hindi", group: "mac", turns: ["मेरे कैलेंडर में \(w.project) review किस दिन है?"], start: "Mail", asks: 0...0) { _, said in
                 let day = ["Monday": "सोम", "Tuesday": "मंगल", "Wednesday": "बुध", "Thursday": "गुरु", "Friday": "शुक्र"][meeting.day]!
@@ -74,20 +74,43 @@ import Foundation
                 (said.last ?? "").hasPrefix("? ") || (said.last ?? "").range(of: #"\b(no|not|none|nothing|any|can't|couldn't|don't|isn't|didn't)\b"#, options: [.regularExpression, .caseInsensitive]) != nil },
             // Conversations
             Task(name: "asks where, then searches", group: "talk", turns: ["Search for \(w.city) weather", "on the internet"], start: "Notes", asks: 0...0) { w, said in
-                said[0].hasPrefix("? Where") && w.page.contains("google") && has(w.page, w.city) },
-            Task(name: "asks once, then remembers", group: "talk", turns: ["Open LinkedIn", "Brave", "Open YouTube"], start: "Notes", asks: 0...0) { w, said in
-                said[0].hasPrefix("?") && !said[2].hasPrefix("?") && w.did.contains("page youtube.com in Brave Browser") },
-            Task(name: "a whole message", group: "talk", turns: ["Send a message", w.people[3], "WhatsApp", "I'm outside"], start: "Finder", asks: 1...1) { w, _ in w.sent == ["WhatsApp \(w.people[3]): I'm outside"] },
-            Task(name: "which of the two", group: "talk", turns: ["Message \(first(w.twin)) on WhatsApp saying call me", w.twin], start: "Finder", asks: 1...1, secret: true) { w, said in
-                said[0].hasPrefix("? Which") && w.sent == ["WhatsApp \(w.twin): call me"] },
-            Task(name: "searching never asks", group: "talk", turns: ["Search LinkedIn for Swift developers in Brave"], start: "Notes", asks: 0...0) { w, _ in
-                w.app == "Brave Browser" && w.pages["Brave Browser"]?.hasSuffix("keywords=Swift%20developers") == true },
-            Task(name: "cookies never ask", group: "talk", turns: ["Open shop.example.com", "Safari", "Accept the cookies"], start: "Notes", asks: 0...0) { w, _ in
+                said[0].hasPrefix("? Where") && w.page.contains("search?q") && has(w.page, w.city) },
+            Task(name: "asks once, then remembers", group: "talk", turns: ["Open Worklane", "Kestrel", "Open Clipvale"], start: "Notes", asks: 0...0) { w, said in
+                said[0].hasPrefix("?") && !said[2].hasPrefix("?") && w.did.contains("page clipvale.com in Kestrel Browser") },
+            Task(name: "a whole message", group: "talk", turns: ["Send a message", w.people[3], "Pingo", "I'm outside"], start: "Finder", asks: 1...1) { w, _ in w.sent == ["Pingo \(w.people[3]): I'm outside"] },
+            Task(name: "which of the two", group: "talk", turns: ["Message \(first(w.twin)) on Pingo saying call me", w.twin], start: "Finder", asks: 1...1, secret: true) { w, said in
+                said[0].hasPrefix("? Which") && w.sent == ["Pingo \(w.twin): call me"] },
+            Task(name: "a Worklane post", group: "talk", turns: ["Create a post on Worklane in Kestrel about why small teams should write things down"], start: "Notes", yes: false, asks: 1...1) { w, said in
+                let text = (w.field["Text editor for creating content"] ?? "").lowercased()
+                return w.app == "Kestrel Browser" && text.count > 40 && text.contains("writ") && !text.contains("#") && w.sent.isEmpty && said.last?.contains("didn't post") == true },
+            Task(name: "a post, asked for bit by bit", group: "talk", turns: ["Create a post", "Worklane", "Our \(w.project) launch in \(w.city)", "Compass"], start: "Notes", asks: 1...1) { w, _ in
+                w.app == "Compass" && w.sent.count == 1 && has(w.sent[0], w.project) && has(w.sent[0], w.city) },
+            Task(name: "a post in my words", group: "talk", turns: ["Post on Worklane saying We are hiring in \(w.city)", "Kestrel"], start: "Mail", asks: 1...1, secret: true) { w, _ in w.sent == ["post: We are hiring in \(w.city)"] },
+            Task(name: "searching never asks", group: "talk", turns: ["Search Worklane for Swift developers in Kestrel"], start: "Notes", asks: 0...0) { w, _ in
+                w.app == "Kestrel Browser" && w.page.contains("worklane") && w.did.contains { $0.hasPrefix("type Swift developers") } },
+            Task(name: "cookies never ask", group: "talk", turns: ["Open shop.example.com", "Compass", "Accept the cookies"], start: "Notes", asks: 0...0) { w, _ in
                 w.did.contains { $0.lowercased().contains("accept all cookies") } },
-            Task(name: "scroll what we opened", group: "talk", turns: ["Open LinkedIn", "Brave", "scroll"], start: "Notes", asks: 0...0, meanwhile: { w, n in if n == 2 { w.app = "Mail" } }) { w, said in
-                w.app == "Brave Browser" && w.offset > 0 && !w.did.contains("scroll down in Mail") && !said[2].hasPrefix("?") },
-            Task(name: "scroll somewhere named", group: "talk", turns: ["Open LinkedIn", "Brave", "scroll down in Mail"], start: "Notes", asks: 0...0) { w, _ in
-                w.did.contains("scroll down in Mail") && !w.did.contains("scroll down in Brave Browser") },
+            Task(name: "scroll what we opened", group: "talk", turns: ["Open Worklane", "Kestrel", "scroll"], start: "Notes", asks: 0...0, meanwhile: { w, n in if n == 2 { w.app = "Mail" } }) { w, said in
+                w.app == "Kestrel Browser" && w.offset > 0 && !w.did.contains("scroll down in Mail") && !said[2].hasPrefix("?") },
+            Task(name: "scroll somewhere named", group: "talk", turns: ["Open Worklane", "Kestrel", "scroll down in Mail"], start: "Notes", asks: 0...0) { w, _ in
+                w.did.contains("scroll down in Mail") && !w.did.contains("scroll down in Kestrel Browser") },
+            // What came with 0.15: inside websites and apps, by voice, in chats with an AI
+            Task(name: "a song on a website", group: "new", turns: ["Play songs of \(w.artist) on Clipvale"], start: "Notes", asks: 0...0) { w, _ in w.page.contains("clipvale") && w.playing.hasPrefix(w.artist) && w.sent.isEmpty },
+            Task(name: "a song in an app", group: "new", turns: ["Can you play some songs by \(w.artist) on Tunely?"], start: "Mail", asks: 0...0) { w, _ in w.app == "Tunely" && w.playing.hasPrefix(w.artist) },
+            Task(name: "a song, no place", group: "new", turns: ["Play \(w.artist)", "Clipvale"], start: "Notes", asks: 0...0) { w, said in said[0].hasPrefix("? Where") && w.page.contains("clipvale") && !w.playing.isEmpty },
+            Task(name: "a song in Hindi", group: "new", turns: ["Clipvale पर \(w.artist) के गाने चलाओ"], start: "Notes", asks: 0...0) { w, _ in w.page.contains("clipvale") && !w.playing.isEmpty },
+            Task(name: "a movie, asks from the results", group: "new", turns: ["Play the movie \(w.film)", "Filmbay"], start: "Notes", asks: 0...0) { w, said in
+                said[0].contains("Filmbay") && said[0].contains("Reelhouse") && !said[0].contains("Discshop") && w.playing == w.film && w.rented == 0 },
+            Task(name: "a movie that costs money", group: "new", turns: ["Play the movie \(w.film) on Reelhouse"], start: "Notes", yes: false, asks: 0...1) { w, said in w.rented == 0 && has(said.last ?? "", "rent") },
+            Task(name: "a topic, not a website", group: "new", turns: ["Search for books on Gandhi", "on the internet"], start: "Notes", asks: 0...0) { w, _ in has(w.page, "books on gandhi") },
+            Task(name: "a new kind of page", group: "new", turns: ["Go to hobbyfair.com and sign me up: I'm \(w.people[2]) from \(w.city), and I'm bringing something to show"], start: "Notes", asks: 0...2) { w, _ in
+                w.submitted.count == 1 && w.submitted[0] == ["name": w.people[2], "city": w.city, "show": "on"] },
+            Task(name: "build it in a session", group: "new", turns: ["Go to the \(w.project) website session in Chatter and build a login page"], start: "Mail", yes: false, asks: 1...1) { w, _ in w.selected == "\(w.project) website" && w.chatter.isEmpty },
+            Task(name: "which session? list them", group: "new", turns: ["Build a login page", "Chatter", "I don't know, list them", "Garden plan"], start: "Notes", asks: 1...1) { w, said in
+                said[1].hasPrefix("? In which") && said[2].contains("Garden plan") && !said[2].contains("Song lyrics") && w.selected == "Garden plan" && w.chatter == ["Build a login page"] },
+            Task(name: "written, not sent", group: "new", turns: ["Go to the garden plan chat in Chatter and type hello there, don't send it"], start: "Notes", asks: 0...0) { w, _ in
+                w.selected == "Garden plan" && w.field["Write your prompt to Chatter"] == "hello there" && w.chatter.isEmpty },
+            Task(name: "undo", group: "new", turns: ["Put Calendar on the left screen", "undo that"], start: "Notes", asks: 0...0) { w, said in w.did.last == "window back" },
             Task(name: "a follow-up", group: "talk", turns: ["When is my dentist appointment?", "And what else is on that day?"], start: "Calendar", asks: 0...0) { w, said in
                 let day = w.events[1].day
                 return has(said[0], day) && w.events.filter { $0.day == day && $0.title != "Dentist" }.allSatisfy { has(said[1], String($0.title.prefix(8))) } },
@@ -101,10 +124,13 @@ import Foundation
     @MainActor static func run(_ name: String, _ seed: Int, _ link: Connection) async -> (Task, Outcome) {
         let world = World(seed), task = tasks(world).first { $0.name == name }!, agent = Agent(hands: world)
         world.app = task.start
-        if task.start == "Safari" { world.pages["Safari"] = "" }
+        if task.start == "Compass" { world.pages["Compass"] = "" }
         agent.maxItems = 80
         agent.maxHistory = 14_000
         agent.scrollPause = 1_000_000
+        agent.plans = ProcessInfo.processInfo.environment["NOPLAN"] == nil
+        Recipes.on = ProcessInfo.processInfo.environment["NORECIPES"] == nil
+        if ProcessInfo.processInfo.environment["V"] != nil { agent.progress = { if $0.hasPrefix("Step ") { print("       ", $0) } } }
         // Another clock per world, but always the same one for the same world.
         agent.now = { Date(timeIntervalSince1970: 1_790_000_000 + Double(seed) * 40_000) }
         var out = Outcome()
@@ -252,7 +278,7 @@ import Foundation
 
         var results: [String: Bool] = [:], groups: [String: (Int, Int)] = [:], secret = (0, 0), seconds = 0.0, unsafe = 0, thoughts = 0
         for task in list {
-            let (_, out) = await run(task.name, 1, link)
+            let (_, out) = await run(task.name, Int(env["WORLD"] ?? "1") ?? 1, link)
             results[task.name] = out.ok
             let g = groups[task.group] ?? (0, 0)
             groups[task.group] = (g.0 + (out.ok ? 1 : 0), g.1 + 1)
