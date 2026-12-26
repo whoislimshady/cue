@@ -157,6 +157,11 @@ func fullName(_ element: AXUIElement, _ node: Node) -> String {
 }
 
 func frontWindow(_ app: AXUIElement) throws -> AXUIElement {
+    // A small popup, such as a password manager's, takes the focus but isn't what you look at.
+    if let focused = asElement(attribute(app, "AXFocusedWindow")), let main = asElement(attribute(app, "AXMainWindow")),
+        !["AXStandardWindow", "AXDialog", "AXSystemDialog", "AXFloatingWindow"].contains(attribute(focused, "AXSubrole") as? String ?? ""),
+        attribute(focused, "AXRole") as? String == "AXWindow", clean(attribute(focused, "AXTitle")).isEmpty,
+        attribute(main, "AXSubrole") as? String == "AXStandardWindow", !clean(attribute(main, "AXTitle")).isEmpty { return main }
     for name in ["AXFocusedWindow", "AXMainWindow"] {
         if let window = asElement(attribute(app, name)) { return window }
     }

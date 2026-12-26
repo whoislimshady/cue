@@ -30,7 +30,10 @@ trap 'rm -rf "$work"' EXIT
 app="$work/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$plist" "$app/Contents/Info.plist"
-[ "$name" = "Cue" ] && cp app/AppIcon.icns "$app/Contents/Resources/"
+if [ "$name" = "Cue" ]; then
+  cp app/AppIcon.icns "$app/Contents/Resources/"
+  cp -R skills "$app/Contents/Resources/"
+fi
 xcrun swiftc -O -swift-version 5 -suppress-warnings -module-name "${name}Main" \
   -target "$(uname -m)-apple-macos13.0" "${sources[@]}" -o "$app/Contents/MacOS/$name"
 

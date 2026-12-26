@@ -19,6 +19,9 @@ final class Listener {
     private var silence: Timer?
     private var heard = ""
     private var session = 0
+    private(set) var hadMusic = false  // Other sound had to go quiet for it.
+    var names: [String] = []  // Of your apps and browsers, so it writes those right.
+    private var longest: Timer?
     private var tapped = false  // Touching the microphone earlier would ask for it.
     private var partial: (String) -> Void = { _ in }
     private var finished: (Result<String, Error>) -> Void = { _ in }
@@ -61,11 +64,18 @@ final class Listener {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.contextualStrings = names
         self.request = request
         heard = ""
         reopened = 0
+        Quiet.shared.ask("listening")
         try openMicrophone()
         waitForSilence(8)
+        // Voices in the background can go on forever. You don't.
+        longest = Timer.scheduledTimer(withTimeInterval: 40, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.end(.success(self.heard))
+        }
 
         let mine = session
         task = recognizer.recognitionTask(with: request) { result, error in
@@ -81,7 +91,9 @@ final class Listener {
                 if final {
                     self.end(.success(self.heard))
                 } else if let error = error {
-                    self.end(self.heard.isEmpty ? .failure(error) : .success(self.heard))
+                    // “No speech detected” is only silence.
+                    let silent = (error as NSError).domain == "kAFAssistantErrorDomain" && [203, 1110].contains((error as NSError).code)
+                    self.end(self.heard.isEmpty && !silent ? .failure(error) : .success(self.heard))
                 }
             }
         }
@@ -145,6 +157,7 @@ final class Listener {
 
     private func end(_ result: Result<String, Error>) {
         let answer = finished
+        hadMusic = Quiet.shared.isOn
         cancel()
         answer(result)
     }
@@ -153,7 +166,10 @@ final class Listener {
         session += 1
         silence?.invalidate()
         silence = nil
+        longest?.invalidate()
+        longest = nil
         closeMicrophone()
+        Quiet.shared.letGo("listening")
         sound.quiet()
         request?.endAudio()
         task?.cancel()

@@ -23,6 +23,9 @@ extension Dialog {
             text = text.trimmingCharacters(in: .whitespaces)
             return parts
         }
+        // “I want to watch …”, “search for I want to watch …”, “I want to see the movie …”.
+        _ = cut(#"^(?:(?:search|look) (?:for )?)?(?:i (?:want|wanna|would like|'d like) |i'd like |i wanna )?(?:to )?(?=(?:watch|play|listen to|put on) )"#)
+        _ = cut(#"^(?:i (?:want to|wanna|would like to) |i'd like to |to )see (?=(?:the |a )?(?:movie|film)\b)"#).map { _ in text = "watch " + text }
         var play = Play(what: "")
         if let hindi = cut(#"^(?:(.+?) (?:पर|par|pe) )?(.+?) (?:चलाओ|चलाइए|चला दो|बजाओ|बजाइए|बजा दो|लगाओ|chalao|chala do|bajao|baja do|lagao)$"#) {
             play.place = hindi[0].isEmpty ? nil : hindi[0]
@@ -37,7 +40,11 @@ extension Dialog {
             // “Songs from” a film, or “in the Rain”: only a place if it's an app you have.
             play.sure = part[1].isEmpty && !["in", "from"].contains(play.joint)
         }
-        if cut(#"^(?:the |a |some )?(?:movie|film) (?:called |named )?(?=\S)| (?:movie|film|मूवी|फिल्म|फ़िल्म)$"#) != nil { play.kind = .movie }
+        if cut(#"^(?:the |a |some )?(?:movie|film) (?:called |named )?(?=\S)| (?:movie|film|मूवी|फिल्म|फ़िल्म)$"#) != nil {
+            play.kind = .movie
+            _ = cut(" (?:movie|film)$")  // “The movie … movie”.
+        }
+       
         else if let part = cut(#"^(?:some |the |a )?(songs?|music|tracks?|albums?|playlists?|gaane|गाने) (?:of|by|from) "#) { play.kind = .music; text += " " + part[0] }
         else if cut(#"^(?:some |the |a )?(?:video|clip)s? (?:of|about|on|called) "#) != nil { play.kind = .video }
         else if text.range(of: #"\b(?:songs?|music|album|playlist|gaane|gana)$|(?:गाने|गाना|संगीत)$"#, options: [.regularExpression, .caseInsensitive]) != nil { play.kind = .music }
@@ -61,7 +68,7 @@ extension Dialog {
     static func result(_ screen: Screen, _ what: String) -> Item? {
         let all = Set(Policy.words(what)), wanted = all.subtracting(fillers).isEmpty ? all : all.subtracting(fillers)
         // Speech gets names slightly wrong: “weekend” for “weeknd”.
-        func meets(_ words: Set<String>) -> Int { wanted.filter { word in words.contains(word) || word.count > 4 && words.contains { Dialog.near(word, $0) } }.count }
+        func meets(_ words: Set<String>) -> Int { wanted.filter { word in words.contains(word) || word.count > 4 && words.contains { Dialog.near(word, $0) || Dialog.sound(word) == Dialog.sound($0) } }.count }
         let not: Set<String> = ["search", "clear", "filter", "remove", "follow", "like", "dislike", "channel", "share", "save", "add", "more", "options", "menu", "queue", "download", "close", "trailer"]
         var best: (score: Int, item: Item)?
         for (n, item) in screen.items.enumerated() where ["row", "link", "button", "cell"].contains(item.kind) && item.enabled {
@@ -69,10 +76,19 @@ extension Dialog {
             guard hits * 2 >= wanted.count, hits > 0, !isAd(item), !Policy.isCritical(item.name), words.subtracting(wanted).isDisjoint(with: not) else { continue }
             var score = hits * 20 - min(n, 60) / 6
             if words.contains("play") || words.contains("watch") { score += 8 }
+            // Next to a link there's often a button of the same name, that only shows more.
+            if item.kind == "link" { score += 2 }
             if item.name.range(of: #"\b(?:views|minutes?|seconds?|official|episode|song|movie|\d+:\d\d)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { score += 6 }
             if score > best?.score ?? 0 { best = (score, item) }
         }
         return best?.item
+    }
+
+    // “Kavita” and “Kaavithaa”: names in other scripts are spelled in many ways.
+    static func sound(_ word: String) -> String {
+        var out = ""
+        for letter in word.lowercased() where letter != out.last && !(letter == "h" && !out.isEmpty && !"aeiou".contains(out.last!)) { out.append(letter) }
+        return out
     }
 
     // One letter more, less or other.
@@ -109,6 +125,11 @@ extension Agent {
 
     func play(_ wanted: Dialog.Play) async throws -> Ending {
         var play = wanted
+        // “Clipvale in Brief”: the browser's name was misheard. The website is right.
+        if let place = play.place, app(place) == nil, let cut = place.range(of: #" (?:in|on|using) [^ ]+(?: browser)?$"#, options: [.regularExpression, .caseInsensitive]), await website(place) == nil {
+            let first = String(place[..<cut.lowerBound])
+            if app(first) != nil { play.place = first } else if await website(first) != nil { play.place = first }
+        }
         // “Dancing in the Rain”: the end belongs to the title, unless it's a place we know.
         if let place = play.place, app(place) == nil, Dialog.choice(place, hands.browsers()) == nil {
             let known = play.sure || (play.joint == "in" && think != nil && !place.lowercased().hasPrefix("the ")) ? await isSite(place, "play \(play.what) \(play.joint) \(place)") : Known.sites[Known.key(place)] != nil
@@ -167,7 +188,7 @@ extension Agent {
 
     private func playThere(_ play: Dialog.Play) async throws -> Ending {
         guard let place = play.place else { return .question("Where should I play it?") }
-        var name = place
+        var name = place, there: Screen?
         if let app = app(place) {
             name = Dialog.short(app)
             progress("Opening \(name)…")
@@ -179,12 +200,14 @@ extension Agent {
                 return .question("I can't find \(place). Where else should I play it?")
             }
             progress("Opening \(name)…")
-            try await arrive { _ = try await go(page, in: named(play.browser), as: name) }
+            there = try await goToResults(play.what, on: place, in: named(play.browser))
+            if there == nil { try await arrive { _ = try await go(page, in: named(play.browser), as: name) } }
         }
         acted += 1
         await hands.settle()
         progress("Searching in \(name)…")
-        guard var screen = try await searchInside(play.what) else { return .finished("I opened \(name), but I can't find its search. You may have to sign in first.") }
+        if there == nil { there = try await searchInside(play.what) }
+        guard var screen = there else { return try await Agent.wantsSignIn(look()) ? Agent.signIn(name) : .finished("I opened \(name), but I can't find its search. You may have to sign in first.") }
         // The results come in slowly, and often after a list of suggestions.
         var found: Item?
         for turn in 0..<10 {
@@ -194,7 +217,7 @@ extension Agent {
             await hands.settle()
             screen = try await look()
         }
-        guard let result = found else { return .finished("I couldn't find \(play.what) on \(name).") }
+        guard let result = found else { return Agent.wantsSignIn(screen) ? Agent.signIn(name) : .finished("I couldn't find \(play.what) on \(name).") }
         progress("Playing…")
         _ = try await perform(result.kind == "row" ? Step("open", id: result.id, effect: "none") : Step("press", id: result.id, effect: "none"), screen)
         if play.kind != .any { memory.learn(memoryKey(play), place) } else { memory.learn("play:any", place) }
@@ -206,11 +229,12 @@ extension Agent {
     // It's only playing if there's something to pause.
     private func started(_ what: String, _ place: String) async throws -> Ending {
         var pressed = false
-        for _ in 0..<8 {
-            try await Task.sleep(nanoseconds: scrollPause / 3)
+        for turn in 0..<8 {
+            try await Task.sleep(nanoseconds: scrollPause / (pressed ? 2 : 3))
             await hands.settle()
             let screen = try await look()
-            if Agent.isPlaying(screen) { return .finished("Done.") }
+            if Agent.wantsSignIn(screen) { return Agent.signIn(place) }
+            if Agent.isPlaying(screen) { playing = true; return .finished("Done.") }
             let start = screen.items.first { item in
                 ["button", "link"].contains(item.kind) && item.enabled && ["play", "resume", "watch"].contains(Policy.words(item.name).first ?? "")
                     && !Policy.isCritical(item.name) && !Dialog.isAd(item) && Set(Policy.words(item.name)).isDisjoint(with: ["trailer", "later", "list", "party", "history"])
@@ -220,7 +244,8 @@ extension Agent {
                 pressed = true
                 continue
             }
-            if start == nil, let costs = screen.items.first(where: { ["button", "link"].contains($0.kind) && !Set(Policy.words($0.name)).isDisjoint(with: ["rent", "buy", "subscribe", "join"]) && $0.name.count < 60 }) {
+            // Once it's pressed, the player needs a moment. A “Join” in the menu says nothing then.
+            if start == nil, !pressed || turn == 7, let costs = screen.items.first(where: { ["button", "link"].contains($0.kind) && !Set(Policy.words($0.name)).isDisjoint(with: ["rent", "buy", "subscribe", "join"]) && $0.name.count < 60 }) {
                 return .finished("It isn't free on \(place): it says “\(costs.name)”. I stopped there, so nothing was paid.")
             }
         }

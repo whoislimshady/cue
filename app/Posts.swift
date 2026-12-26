@@ -85,7 +85,7 @@ extension Agent {
             let named = post.browser.flatMap { name in hands.browsers().first { $0.lowercased().contains(name) } }
             await backToTopic()
             let front = try await look()
-            let there = Recipes.isBrowser(front) && front.window.lowercased().contains(site.lowercased()) && (named == nil || named == front.app)
+            let there = Skills.isBrowser(front) && front.window.lowercased().contains(site.lowercased()) && (named == nil || named == front.app)
             if !there {
                 guard named != nil || browser != nil || hands.browsers().count < 2 else {
                     if let ending = try await askSite(site, Dialog.said(post)) { return ending }
@@ -98,7 +98,7 @@ extension Agent {
         if post.body == nil {
             progress("Writing the post…")
             guard let think = think else { throw Problem("To write a post, I need the AI model. Or tell me the exact words.") }
-            let reply = try await think([Message(role: "system", content: Agent.writer), Message(role: "user", content: "A \(site) post about: \(post.about ?? "")")],
+            let reply = try await think([Message(role: "system", content: Agent.writer), Message(role: "user", content: "A \(site) post about: \(post.about ?? "")" + (await skills(for: "\(site) post about \(post.about ?? "")").text))],
                 Set(Step.actions).subtracting(["done"]))
             let words = ((try? Step.parse(reply))?.say ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \n“”\""))
             guard words.count > 20 else { return ask("I couldn't write that. What exactly should it say?") }
@@ -122,7 +122,7 @@ extension Agent {
             await hands.settle()
             screen = try await look()
         }
-        guard Recipes.isBrowser(screen), let box = field(screen) else {
+        guard Skills.isBrowser(screen), let box = field(screen) else {
             throw Problem("I opened \(site), but I can't find where to write a post. Are you signed in?")
         }
         func same(_ a: String, _ b: String) -> Bool { Policy.words(a).joined().contains(Policy.words(b).joined()) }

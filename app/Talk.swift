@@ -89,6 +89,8 @@ extension Dialog {
 
     // “Search for the big bang on Clipvale in Kestrel”
     static func search(in request: String) -> Search? {
+        // “Search for I want to watch …” is for playing.
+        if request.range(of: #"^(?:search|look) (?:for )?(?:i |to )(?:want|wanna|would|'d|watch|play)"#, options: [.regularExpression, .caseInsensitive]) != nil, play(request) != nil { return nil }
         var text = request, found = Search(query: "")
         let general = "(?:the |my )?(internet|web|net|" + Known.browser + ")(?: browser)?"
         func note(_ place: String) {
@@ -104,7 +106,7 @@ extension Dialog {
             var rest = text
             for joint in ["on", "in"] {
                 rest = text
-                if let site = cut(&rest, " " + joint + #" ([\w.]{2,}(?: [\w.]+)?)$"#), !rest.isEmpty {
+                if let site = cut(&rest, " " + joint + (joint == "on" ? #" ([\w.]+(?: [\w.]+){0,2})$"# : #" ([\w.]{2,}(?: [\w.]+)?)$"#)), !rest.isEmpty {
                     found.site = site; found.joint = joint; found.whole = text
                     text = rest
                     break
@@ -159,7 +161,7 @@ extension Dialog {
     // A question gets its answer. A job gets “Done.”, unless something went wrong.
     static func brief(_ text: String, _ said: String, acted: Bool) -> String {
         let words = Set(Policy.words(text.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "n't", with: " not")))
-        let bad = !words.isDisjoint(with: ["not", "no", "cannot", "unable", "failed", "but", "left", "couldn", "नहीं", "nothing", "stopped", "end", "top", "sent"])
+        let bad = !words.isDisjoint(with: ["not", "no", "cannot", "unable", "failed", "but", "left", "couldn", "नहीं", "nothing", "stopped", "end", "top", "sent", "sign"])
         if acted, !bad, !wantsAnswer(said) { return isHindi(said) ? "हो गया।" : "Done." }
         if text.count <= 240 || Policy.words(said).contains("read") { return text }
         // Whole sentences only.
@@ -220,10 +222,15 @@ extension Dialog {
             _ = try await lookUp(query, in: named ?? Dialog.choice(place, hands.browsers()))
         } else {
             if let app = app(place) { _ = try await hands.open(app); topic = Topic(name: app, app: app, at: now()) }
-            else if let page = await website(place) { try await arrive { _ = try await go(page, in: named ?? browser ?? hands.browsers().first, as: place) } }
+            else if let there = try await goToResults(query, on: place, in: named ?? browser ?? hands.browsers().first) {
+                if Agent.wantsSignIn(there) { return Agent.signIn(place) }
+                acted += 1
+                guard let rest = rest else { return .finished("Done.") }
+                return try await work(rest, opened: true)
+            } else if let page = await website(place) { try await arrive { _ = try await go(page, in: named ?? browser ?? hands.browsers().first, as: place) } }
             else { return .finished("I can't find a website called \(place).") }
             await hands.settle()
-            guard try await searchInside(query) != nil else { return .finished("I opened \(place), but I can't find its search. You may have to sign in first.") }
+            guard try await searchInside(query) != nil else { return try await Agent.wantsSignIn(look()) ? Agent.signIn(place) : .finished("I opened \(place), but I can't find its search. You may have to sign in first.") }
         }
         acted += 1
         guard let rest = rest else { return .finished("Done.") }
@@ -243,7 +250,7 @@ extension Dialog {
         defer { if slowly { scrolling(false) } }
         // Chromium only tells about its page after it was asked for the first time.
         for _ in 0..<4 {
-            guard let now = try? await look(), Recipes.isBrowser(now), now.pageMissing || now.items.count < 3 else { break }
+            guard let now = try? await look(), Skills.isBrowser(now), now.pageMissing || now.items.count < 3 else { break }
             try await Task.sleep(nanoseconds: scrollPause / 3)
         }
         var still = 0

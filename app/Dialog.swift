@@ -137,7 +137,7 @@ enum Dialog {
 @MainActor extension Agent {
     func run(_ said: String) async throws -> Ending {
         trouble = ""
-        acted = 0
+        acted = 0; playing = false
         do {
             // A message may say anything, also “remember that …”.
             var command = Memory.command(said)
@@ -183,6 +183,8 @@ enum Dialog {
     // Asks when something's missing, instead of picking for you.
     func clarify(_ text: String) async throws -> Ending? {
         if Dialog.undo(text) { return try await undo() }
+        // “… with the trips skill”: then that decides how it's done.
+        if (skillList().map(\.name) + toolList().map(\.connector)).contains(where: { Skills.names($0, in: text) }) { return nil }
         if let move = Dialog.vagueMove(text) {
             let now = await hands.arrangement()
             var app = move.app
@@ -208,6 +210,14 @@ enum Dialog {
             } else { await backToTopic() }
             return try await scroll(down: way.down, slowly: way.slowly)
         }
+        // “Find … on …”, for a website that you have notes on.
+        if let words = text.range(of: #"^(?:search|find|look up) "#, options: [.regularExpression, .caseInsensitive]), let joint = text.range(of: " on ", options: [.backwards, .caseInsensitive]), words.upperBound < joint.lowerBound {
+            var place = String(text[joint.upperBound...]), named: String?
+            var what = String(text[words.upperBound..<joint.lowerBound])
+            if let browser = place.range(of: #" (?:in|on|using) (?:"# + Known.browser + ")(?: browser)?$", options: [.regularExpression, .caseInsensitive]) { named = Dialog.choice(String(place[browser]), hands.browsers()); place = String(place[..<browser.lowerBound]) }
+            if what.lowercased().hasPrefix("for ") { what = String(what.dropFirst(4)) }
+            if Dialog.play(text) == nil, notes(on: place)?.search != nil, !what.isEmpty { return try await search(what, place, in: named, rest: nil) }
+        }
         if let wanted = Dialog.play(text) { return try await play(wanted) }
         if let room = Dialog.room(text), let ending = try await self.room(room) { return ending }
         if let letter = Dialog.letter(text) { return try await write(letter) }
@@ -227,7 +237,7 @@ enum Dialog {
             // “Search all files for …” in VS Code, and “search for x in Notes”, are for that app.
             if Shortcut.editor(text, front) != nil { return nil }
             if front.openApps.contains(where: { app in text.lowercased().hasSuffix(" in " + app.lowercased()) }) { return nil }
-            let browser = Recipes.isBrowser(front)
+            let browser = Skills.isBrowser(front)
             let asked = Pending.search(query: wanted.query, app: browser ? "this page" : front.app, rest: rest)
             let key = "search:" + (browser ? "this page" : front.app)
             if let before = memory[key] {

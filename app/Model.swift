@@ -36,8 +36,49 @@ struct Line: Identifiable {
     private lazy var agent: Agent = {
         let agent = Agent(hands: hands)
         agent.memory = Memory(Memory.standard)
+        agent.skillList = { [weak self] in self?.skills ?? [] }
+        agent.toolList = { [weak self] in self?.connectors.tools ?? [] }
+        agent.callTool = { [weak self] tool, details in
+            guard let self = self else { throw CancellationError() }
+            return try await self.connectors.call(tool, details)
+        }
         return agent
     }()
+
+    // Yours are in ~/Library/Application Support/Cue: the folder skills, and connectors.json.
+    @Published private(set) var skills: [Skill] = []
+    let connectors = Connectors()
+    static let folder = Memory.standard?.deletingLastPathComponent() ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Cue")
+    private var stamp = Date.distantPast
+
+    func loadSkills() { skills = Skills.load(Model.folder.appendingPathComponent("skills"), builtIn: Bundle.main.resourceURL?.appendingPathComponent("skills")) }
+
+    // Starts them again only if the file has changed, or if you say so.
+    func loadConnectors(again: Bool = false) {
+        let file = Model.folder.appendingPathComponent("connectors.json")
+        let now = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date) ?? .distantPast
+        guard again || now != stamp else { return }
+        stamp = now
+        connectors.changed = { [weak self] in self?.objectWillChange.send() }
+        Task { await connectors.load(file) }
+    }
+
+    func openSkills() {
+        let folder = Model.folder.appendingPathComponent("skills")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    func openConnectors() {
+        let file = Model.folder.appendingPathComponent("connectors.json")
+        try? FileManager.default.createDirectory(at: Model.folder, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try? Data("{\n  \"mcpServers\": {\n  }\n}\n".utf8).write(to: file)
+            // It can hold keys. Nobody else on this Mac may read it.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
+    }
     let sound = Sound()
     private lazy var listener = Listener(sound)
     private lazy var speaker = Speaker(sound)
@@ -72,6 +113,8 @@ struct Line: Identifiable {
     func begin() {
         _ = hands.browsers()
         _ = hands.installedApps()
+        loadSkills()
+        loadConnectors()
         Task {
             await setup.check(connection)
             await useWhatIsThere()
@@ -143,6 +186,7 @@ struct Line: Identifiable {
             MainActor.assumeIsolated {
                 guard let self = self, self.waitsNow else { return }
                 self.called()
+                self.conversing = true
                 if rest.isEmpty { return self.listen() }
                 self.input = rest
                 self.submit()
@@ -150,6 +194,7 @@ struct Line: Identifiable {
         } stopped: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self = self, self.state == .working else { return }
+                self.conversing = false
                 self.stop()
                 self.lines.append(Line(mine: false, text: "Stopped."))
             }
@@ -161,7 +206,8 @@ struct Line: Identifiable {
 
     // From the card, it's a conversation: after each answer it listens again, until
     // you say nothing or end it.
-    @Published var conversing = false
+    @Published private var turns = Turns()
+    var conversing: Bool { get { turns.on } set { turns.on = newValue } }
     @Published var muted = false
 
     func converse() {
@@ -202,6 +248,7 @@ struct Line: Identifiable {
         input = ""
         state = .listening
         status = "Listening…"
+        listener.names = names
         listener.start(language: language) { [weak self] text in
             MainActor.assumeIsolated { self?.input = text }
         } finished: { [weak self] result in
@@ -209,19 +256,33 @@ struct Line: Identifiable {
                 guard let self = self else { return }
                 self.state = .idle
                 self.status = ""
+                let music = self.listener.hadMusic
                 switch result {
                 case .success(let text):
                     self.input = text
-                    if text.isEmpty {
-                        self.conversing = false
-                        self.status = "I didn't hear anything."
-                    } else { self.submit() }
+                    switch self.turns.heard(text, music: music) {
+                    case .act: self.submit()
+                    case .again: if self.isSeen(), !self.muted { self.listen() }
+                    case .rest: if !self.wakes { self.status = "I didn't hear anything." }
+                    case .bye: self.input = ""
+                    }
+                    self.keepWaiting()
                 case .failure(let error):
                     self.conversing = false
                     self.status = error.localizedDescription
                 }
             }
         }
+    }
+
+    private var names: [String] {
+        Array(Set((hands.browsers() + hands.players("any") + hands.messengers()).map(Dialog.short) + Known.sites.keys.map(\.capitalized) + ["Cue"]))
+    }
+
+    // Typed: then it answers, but doesn't start to listen.
+    func type() {
+        conversing = false
+        submit()
     }
 
     private func reply(_ text: String, thenListen: Bool = false) {
@@ -300,7 +361,7 @@ struct Line: Identifiable {
         page = .chat
         stop()
         input = ""
-        if ["stop", "cancel"].contains(request.lowercased()) {
+        if Turns.isBye(request) {
             conversing = false
             return
         }
@@ -314,6 +375,9 @@ struct Line: Identifiable {
         let connection = self.connection
         agent.think = connection.isReady && setup.ai != .noOllama && setup.ai != .noModel
             ? { try await connection.think($0, without: $1) } : nil
+        agent.fill = agent.think == nil ? nil : { try await connection.fill($0, $1) }
+        loadSkills()
+        loadConnectors()
         agent.maxItems = 80
         agent.maxHistory = 14_000
         agent.scrolling = { [weak self] on in self?.listenForStop(on) }
@@ -331,7 +395,10 @@ struct Line: Identifiable {
             status = ""
             busy(false)
             switch ending {
-            case .finished(let text): reply(text)
+            case .finished(let text):
+                // You want to hear the music now. “Hey Cue” is enough to go on.
+                if agent.playing, wakes, turns.on { conversing = false }
+                reply(text)
             case .question(let text): reply(text, thenListen: true)
             case nil: reply(problem ?? "Something went wrong.")
             }

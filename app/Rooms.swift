@@ -100,7 +100,7 @@ extension Dialog {
             room.app = app
             if screen.app != app { _ = try await hands.open(app); await hands.settle(); screen = try await look() }
             topic = Topic(name: app, app: app, at: now())
-        } else if Agent.promptField(screen) != nil, !Known.chatIDs.contains(screen.bundle), !Recipes.isBrowser(screen) {
+        } else if Agent.promptField(screen) != nil, !Known.chatIDs.contains(screen.bundle), !Skills.isBrowser(screen) {
             room.app = screen.app
         } else if let before = memory["room"], app(before) != nil {
             room.app = before

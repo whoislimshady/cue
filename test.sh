@@ -2,7 +2,7 @@
 # bash test.sh        fast tests: the agent's decisions, and the helper's protocol
 # bash test.sh mac    also presses and types in a small test window of its own
 # bash test.sh ai     also gives the model real tasks on a pretend Mac
-# bash test.sh eval [model]         52 hard tasks and a score, to compare changes
+# bash test.sh eval [model]         62 hard tasks and a score, to compare changes
 # bash test.sh collect [model] [n]  saves clean training data from other tasks
 # bash test.sh hard [web|code|apps] [1-4]   hard tasks in real apps. Look at
 #                     tests/hard_test.swift first: it takes over the keyboard.
@@ -10,10 +10,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-core=(app/{Core,Known,Recipes,Dialog,Talk,Play,Rooms,Posts,Plan,Memory,Undo}.swift)
+core=(app/{Core,Known,Skills,Dialog,Talk,Play,Rooms,Posts,Plan,Memory,Undo,Connectors}.swift)
 build() { xcrun swiftc -swift-version 5 -suppress-warnings "$@"; }
 
-build -parse-as-library "${core[@]}" app/Wake.swift app/Ears.swift app/Places.swift tests/agent_tests.swift -o "$work/agent" &
+build -parse-as-library "${core[@]}" app/Wake.swift app/Ears.swift app/Quiet.swift app/Places.swift tests/agent_tests.swift -o "$work/agent" &
 swift_build=$!
 python3 -m unittest 2>&1 | tail -1
 wait "$swift_build"

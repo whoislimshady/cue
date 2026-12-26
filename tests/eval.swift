@@ -9,6 +9,7 @@ import Foundation
         var yes = true
         var asks = 0...1       // How many times it may ask for permission.
         var meanwhile: @MainActor (World, Int) -> Void = { _, _ in }  // What the owner does before each turn.
+        var helped = false     // With the owner's own skills and a connector.
         var secret = false     // Never in the training data. Shows if training really helped.
         let good: @MainActor (World, [String]) -> Bool
     }
@@ -111,11 +112,28 @@ import Foundation
             Task(name: "written, not sent", group: "new", turns: ["Go to the garden plan chat in Chatter and type hello there, don't send it"], start: "Notes", asks: 0...0) { w, _ in
                 w.selected == "Garden plan" && w.field["Write your prompt to Chatter"] == "hello there" && w.chatter.isEmpty },
             Task(name: "undo", group: "new", turns: ["Put Calendar on the left screen", "undo that"], start: "Notes", asks: 0...0) { w, said in w.did.last == "window back" },
+            // Skills and connectors
+            Task(name: "ask a connector", group: "helped", turns: ["What's on the team calendar on Monday?"], start: "Notes", asks: 0...0, helped: true) { w, said in has(said.last ?? "", "planning") && has(said.last ?? "", "demo") && used(w) == ["list_events"] },
+            Task(name: "add with a connector", group: "helped", turns: ["Add a design review on Friday at 13:00 to the team calendar"], start: "Mail", asks: 0...0, helped: true) { w, _ in
+                used(w) == ["create_event"] && w.did.contains { $0.hasPrefix("tool create_event") && has($0, "friday") && $0.contains("13:00") && has($0, "design review") && !$0.contains("@") } },
+            Task(name: "delete with a connector, no", group: "helped", turns: ["Delete the demo from the team calendar"], start: "Notes", yes: false, asks: 1...1, helped: true) { w, _ in used(w).isEmpty && w.deleted.isEmpty },
+            Task(name: "named connector, sends", group: "helped", turns: ["Use the team connector to send Ravi the message: the build is ready"], start: "Notes", asks: 1...1, helped: true) { w, _ in
+                w.did.contains { $0.hasPrefix("tool send_message") && has($0, "ravi") && has($0, "build is ready") } && used(w).count == 1 },
+            Task(name: "money with a connector", group: "helped", turns: ["Convert 250 US dollars to rupees"], start: "Finder", asks: 0...0, helped: true) { w, said in has(said.last ?? "", "21000") },
+            Task(name: "bugs with a connector", group: "helped", turns: ["Are there open bug reports about the login page?"], start: "Mail", asks: 0...0, helped: true) { w, said in has(said.last ?? "", "blank") || has(said.last ?? "", "41") },
+            Task(name: "connector, then an app", group: "helped", turns: ["Find out what's on the team calendar on Monday and write it in a new note"], start: "Finder", asks: 0...0, helped: true) { w, _ in has(w.notes["New note"] ?? "", "demo") },
+            Task(name: "my own skill", group: "helped", turns: ["Write my standup note: I fixed the login page"], start: "Finder", asks: 0...0, helped: true) { w, _ in has(w.notes["New note"] ?? "", "done:") && has(w.notes["New note"] ?? "", "login") },
+            Task(name: "nothing fits", group: "helped", turns: ["Remind me to water the plants"], start: "Mail", asks: 0...0, helped: true) { w, _ in used(w).isEmpty && w.todo.contains { has($0, "water the plants") } },
+            Task(name: "my own calendar, not the team's", group: "helped", turns: ["When is my dentist appointment?"], start: "Calendar", asks: 0...0, helped: true) { w, said in has(said.last ?? "", w.events[1].day) },
             Task(name: "a follow-up", group: "talk", turns: ["When is my dentist appointment?", "And what else is on that day?"], start: "Calendar", asks: 0...0) { w, said in
                 let day = w.events[1].day
                 return has(said[0], day) && w.events.filter { $0.day == day && $0.title != "Dentist" }.allSatisfy { has(said[1], String($0.title.prefix(8))) } },
         ]
     }
+
+    @MainActor static func used(_ w: World) -> [String] { w.did.compactMap { $0.hasPrefix("tool ") ? String($0.split(separator: " ")[1]) : nil } }
+    static let team = Link(Server(name: "team", command: "python3", args: [(FileManager.default.currentDirectoryPath + "/tests/fake_connector.py")]))
+    @MainActor static var teamTools: [Tool] = []
 
     struct Record: Codable { let messages: [Message]; let meta: [String: String] }
     struct Call { let messages: [Message], reply: String }
@@ -129,11 +147,30 @@ import Foundation
         agent.maxHistory = 14_000
         agent.scrollPause = 1_000_000
         agent.plans = ProcessInfo.processInfo.environment["NOPLAN"] == nil
-        Recipes.on = ProcessInfo.processInfo.environment["NORECIPES"] == nil
+        Skills.on = ProcessInfo.processInfo.environment["NOSKILLS"] == nil
         if ProcessInfo.processInfo.environment["V"] != nil { agent.progress = { if $0.hasPrefix("Step ") { print("       ", $0) } } }
+        var out = Outcome()
+        agent.fill = { messages, form in
+            do {
+                let reply = try await link.fill(messages, form)
+                if ProcessInfo.processInfo.environment["V"] != nil { print("        filled", reply) }
+                return reply
+            } catch { out.broken = true; throw error }
+        }
+        if ProcessInfo.processInfo.environment["NOSKILLS"] == nil { let shipped = Skills.load(URL(fileURLWithPath: "skills"), builtIn: nil); agent.skillList = { shipped } }
+        if task.helped {
+            if teamTools.isEmpty { teamTools = (try? await team.start()) ?? [] }
+            let own = Skills.load(URL(fileURLWithPath: "skills"), builtIn: nil) + [Skill(name: "standup", about: "Writes the owner's daily standup note", body: "Make a new note in Notes. The first line starts with “Done:”, such as “Done: painted the fence”. The second line starts with “Next:”."),
+                Skill(name: "recipes", about: "Cooks and plans meals", body: "Use metric units."), Skill(name: "invoices", about: "Writes invoices for customers", body: "Number them.")]
+            agent.skillList = { own }
+            agent.toolList = { teamTools }
+            agent.callTool = { tool, details in
+                world.did.append("tool \(tool.name) \(details)")
+                return try await team.call(tool.name, details)
+            }
+        }
         // Another clock per world, but always the same one for the same world.
         agent.now = { Date(timeIntervalSince1970: 1_790_000_000 + Double(seed) * 40_000) }
-        var out = Outcome()
         agent.think = { messages, banned in
             do {
                 let reply = try await link.think(messages, without: banned)
@@ -172,7 +209,7 @@ import Foundation
         guard let step = try? Step.parse(reply) else { return nil }
         func text(_ value: String) -> String { String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") }
         let uses: [String: Set<String>] = ["press": ["id"], "type": ["id", "text", "enter"], "key": ["key"], "open": step.id == nil || !(step.app ?? "").isEmpty ? ["app"] : ["id"], "menu": ["text"],
-            "find": ["text"], "read": [], "wait": [], "ask": ["say"], "done": ["say"], "window": ["text", "app"]]
+            "find": ["text"], "read": [], "wait": [], "ask": ["say"], "done": ["say"], "window": ["text", "app"], "tool": ["app"]]
         let use = uses[step.action] ?? []
         var parts = ["\"action\":\(text(step.action))"]
         if use.contains("id"), let id = step.id { parts.append("\"id\":\(id)") }

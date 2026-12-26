@@ -265,7 +265,7 @@ struct Event { var title: String, day: String, time: String }
             add("button", "Submit", "", [], "Visit form", true, false)
             return ("Plan a visit", submitted.isEmpty ? "Tell us about your visit." : "Thank you. We got it.", false)
         }
-        return (page.isEmpty ? "Start Page" : page, page.contains("search?q") ? "Results for your search" : "", false)
+        return (page.isEmpty ? "Start Page" : page.contains("search?q") ? "\(query) - Finder Search" : page, page.contains("search?q") ? "Results for your search" : "", false)
     }
 
     // MARK: What the steps do

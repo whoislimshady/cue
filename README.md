@@ -48,6 +48,9 @@ It only uses open models that run on this Mac, in Ollama.
 - “Hey Cue, open Notes”: turn this on in Settings or in the menu of the menu bar icon. It
   waits for those words on this Mac only. Until it hears them, nothing is kept or sent. It
   then goes back to waiting. While it works, just “stop” stops it.
+- By voice, it's a conversation: it listens again after each answer, until you say “stop” or
+  stay silent. While it listens, it turns other sound down, such as a video. Then it sets
+  the volume back.
 - “Open” and the name of any website: it finds the address and asks which browser, once.
 - “Search for Big Bang” gets “Where should I search?”. With “on” and a website's name, it
   goes there and uses that website's own search. Web searches use your browser's search engine.
@@ -82,15 +85,58 @@ It only uses open models that run on this Mac, in Ollama.
   open model at the top of the window or in Settings; it downloads the ones you
   don't have. The 9b models need about 8 GB of free memory.
 
+## Skills and connectors
+
+**A skill** tells Cue how you want something done. It's a folder with a `SKILL.md` in it, the
+same format that other assistants use, so existing skills work too:
+
+    ---
+    name: standup
+    description: Writes my daily standup note
+    ---
+    Make a new note in Notes. The first line starts with “Done:”, the second with “Next:”.
+
+Put yours in `~/Library/Application Support/Cue/skills/standup/SKILL.md`. Settings has a button
+that opens the folder. Cue picks a skill by its description, or when you say “with the standup
+skill”. A skill of yours replaces a built-in one with the same name. Add `where: website` to use it only on a website. The built-in ones are in
+`skills/`, and are general on purpose: add your own for the websites and apps you use. Short
+ones work best: a small model gets about 2,000 characters of it. Cue doesn't run scripts that come
+with a skill.
+
+**Notes for one website** go in the folder of the skill it belongs to: `shopping/`,
+`video-playing/` or `social-media/`. A file `skills/video-playing/some-site.md` is read only when you
+name that site or have it open, after the general skill. It can start with the lines
+`also: other name` and `search: https://www.example.com/search?q=%s`. With the second one, Cue goes
+straight to the results.
+Write down what's special there: where search is, what the results look like, what to leave alone.
+No websites are included.
+
+**A connector** (an MCP server) does things without the screen. List them in
+`~/Library/Application Support/Cue/connectors.json`, in the form other apps use:
+
+    {"mcpServers": {
+      "files": {"command": "npx", "args": ["-y", "some-mcp-server", "~/Documents"]},
+      "tracker": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer YOUR_KEY"}}
+    }}
+
+- Nothing is there until you add it. A connector is a program that runs with your rights and can
+  use the internet, so only add what you trust. It gets the details of your request, not your screen.
+- Looking things up doesn't ask. Sending, deleting, paying, inviting, changing, running
+  something, and tools it doesn't know do ask, whatever the connector says about itself.
+- Connectors that need a sign-in page don't work yet, only those with a key or none.
+
 ## Parts
+
+- `app/Skills.swift` how to work in a kind of app, and your own skills. `app/Connectors.swift`
 
 - `app/Core.swift` the AI loop, approvals and simple commands. Tested.
 - `app/Dialog.swift` asks for what's missing. `app/Talk.swift` searching, scrolling,
   messages and short replies. No AI in either. Tested.
 - `app/Known.swift` finds your browsers and apps, and websites by name. No website or browser
-  is named in the code. `app/Recipes.swift` tells the AI how to work in a kind of app.
+  is named in the code.
 - `app/Play.swift` music and movies, `app/Rooms.swift` chats with an AI, `app/Undo.swift`,
   `app/Posts.swift` posts. `app/Plan.swift` splits big tasks into steps.
+- `app/Quiet.swift` turns other sound down while it listens
 - `app/Wake.swift` waits for “Hey Cue”
 - `app/Pages.swift` scrolls and reads chats in real apps
 - `app/MacHands.swift` presses, types, opens apps and reads text
@@ -123,7 +169,7 @@ It only uses open models that run on this Mac, in Ollama.
     bash test.sh        the agent's decisions (seconds)
     bash test.sh mac    presses and types in a test window of its own
     bash test.sh ai     gives the model 12 tasks on a pretend Mac
-    bash test.sh eval   52 hard tasks on a pretend Mac, and a score to compare changes
+    bash test.sh eval   62 hard tasks on a pretend Mac, and a score to compare changes
     bash test.sh collect qwen3.5:4b 5   clean training steps from 5 new worlds
     bash test.sh check  checks the training file
     bash test.sh hard   real apps: web (a test page), code (VS Code) or apps

@@ -25,6 +25,29 @@ enum Wake {
     }
 }
 
+// A conversation by voice. It goes on after each answer, until you end it or stay silent.
+struct Turns {
+    enum Next: Equatable { case act, again, rest, bye }
+    var on = false
+    private var silent = 0
+    // music: other sound had to go quiet for this. It shouldn't stay so for long.
+    mutating func heard(_ text: String, music: Bool) -> Next {
+        if text.isEmpty {
+            silent += 1
+            if on, silent < (music ? 1 : 3) { return .again }
+            (on, silent) = (false, 0)
+            return .rest
+        }
+        silent = 0
+        guard Turns.isBye(text) else { return .act }
+        on = false
+        return .bye
+    }
+    static func isBye(_ text: String) -> Bool {
+        Wake.stops(text) || ["bye", "goodbye", "bye bye", "that's all", "thats all", "that is all", "stop listening", "end the conversation", "बस"].contains(text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .,!")))
+    }
+}
+
 // Knows when somebody starts and stops speaking, from the loudness alone.
 struct Gate {
     private(set) var open = false
@@ -56,6 +79,7 @@ final class Waker {
     private var limit: Timer?, silence: Timer?
     private var early: [AVAudioPCMBuffer] = []  // The last half second, so the first word isn't cut off.
     private var gate = Gate()
+    private var recent: [AVAudioPCMBuffer] = []
     var stopsToo = false  // Also “stop”, while it works.
     private(set) var isOn = false
     private var woken: (String) -> Void = { _ in }, stopped: () -> Void = {}, called: () -> Void = {}
@@ -117,6 +141,8 @@ final class Waker {
         let was = gate.open, seconds = Double(buffer.frameLength) / buffer.format.sampleRate
         gate.hear((sum / Float(buffer.frameLength)).squareRoot(), seconds)
         if gate.open, !was { listen(buffer.format) }
+        recent.append(buffer)
+        while Double(recent.count) * seconds > 2 { recent.removeFirst() }
         if let request = request { request.append(buffer) } else {
             early.append(buffer)
             while early.count > max(2, Int(0.6 / max(seconds, 0.01))) { early.removeFirst() }
@@ -141,7 +167,7 @@ final class Waker {
                 guard let self = self, mine == self.turn, self.isOn else { return }
                 if self.stopsToo, Wake.stops(text) { self.drop(); return self.stopped() }
                 if let command = Wake.command(text), command != rest || final {
-                    if !told { told = true; self.limit?.invalidate(); self.called() }
+                    if !told { told = true; self.limit?.invalidate(); Quiet.shared.ask("called"); self.called() }
                     rest = command
                     // What comes after the words belongs to it, until you pause.
                     self.silence?.invalidate()
@@ -156,8 +182,17 @@ final class Waker {
                 if error != nil || final, !told { self.drop() }
             }
         }
-        // Somebody who talks on and on, such as a video: look away and start again.
-        limit = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in self?.drop() }
+        // Somebody who talks on and on, such as a video: start again, with the last two
+        // seconds, so that “Hey Cue” isn't cut in half.
+        limit = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            guard let self = self, self.isOn else { return }
+            let last = self.recent, gate = self.gate
+            self.drop()
+            guard gate.open else { return }
+            self.gate = gate
+            self.early = last
+            self.listen(format)
+        }
     }
 
     private func close(after seconds: TimeInterval) {
@@ -178,7 +213,9 @@ final class Waker {
         request = nil
         task = nil
         early = []
+        recent = []
         gate = Gate()
+        Quiet.shared.letGo("called")
     }
 
     func stop() {

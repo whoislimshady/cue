@@ -174,7 +174,7 @@ final class Memory {
     struct Topic: Equatable { var name: String, app: String, at: Date }
 
     private func isShown(_ topic: Topic, _ screen: Screen) -> Bool {
-        screen.app == topic.app && (topic.name == topic.app || !Recipes.isBrowser(screen) || screen.window.lowercased().contains(topic.name.lowercased()))
+        screen.app == topic.app && (topic.name == topic.app || !Skills.isBrowser(screen) || screen.window.lowercased().contains(topic.name.lowercased()))
     }
     func backToTopic() async {
         guard let topic = topic, now().timeIntervalSince(topic.at) < 600, let screen = try? await look(), !isShown(topic, screen) else { return }

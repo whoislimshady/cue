@@ -14,8 +14,9 @@ struct BarView: View {
             if model.page == .setup {
                 SetupView(model: model, setup: model.setup)
             } else if model.page == .settings {
-                SettingsView(model: model)
-            } else if model.state == .listening {
+                ScrollView { SettingsView(model: model) }
+                    .frame(height: min(740, (NSScreen.main?.visibleFrame.height ?? 800) - 160))
+            } else if model.state == .listening || model.conversing {
                 ListeningView(model: model)
             } else if model.lines.isEmpty {
                 WelcomeView(model: model)
@@ -103,12 +104,12 @@ struct BarView: View {
                 text: model.state == .listening ? .constant("") : $model.input)
                 .textFieldStyle(.plain)
                 .font(.system(.body, design: .rounded))
-                .onSubmit { model.submit() }
+                .onSubmit { model.type() }
                 .padding(.leading, 14)
             if model.mood == .idle, !model.input.isEmpty {
-                RoundButton(icon: "arrow.up", name: "Send", strong: true) { model.submit() }
+                RoundButton(icon: "arrow.up", name: "Send", strong: true) { model.type() }
             } else if model.mood == .idle {
-                RoundButton(icon: "mic.fill", name: "Speak", strong: true) { model.listen() }
+                RoundButton(icon: "mic.fill", name: "Speak", strong: true) { model.converse() }
             } else {
                 RoundButton(icon: "stop.fill", name: "Stop", strong: true) { model.end() }
             }
@@ -124,16 +125,22 @@ struct ListeningView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Bars(mood: .listening, sound: model.sound, count: 33, color: Look.accent)
+            Bars(mood: model.mood, sound: model.sound, count: 33, color: Look.accent)
                 .frame(height: 74)
-            Text(model.input.isEmpty ? "Say what you want" : model.input)
+            Text(words)
                 .font(.system(.title3, design: .rounded).weight(.medium))
-                .foregroundColor(model.input.isEmpty ? .secondary : .primary)
+                .foregroundColor(model.state == .listening && model.input.isEmpty ? .secondary : .primary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 10)
+    }
+
+    // What you say, and then the answer.
+    private var words: String {
+        if model.state == .listening { return model.input.isEmpty ? "Say what you want" : model.input }
+        return model.lines.last?.text ?? ""
     }
 }
 
@@ -220,7 +227,7 @@ struct WelcomeView: View {
             ForEach(examples, id: \.1) { icon, example in
                 Button {
                     model.input = example
-                    model.submit()
+                    model.type()
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: icon).foregroundColor(Look.accent).frame(width: 20)
@@ -319,6 +326,22 @@ struct SettingsView: View {
                 note(Listener.isPrivate(model.language)
                     ? "Speech becomes text on this Mac."
                     : "For this language, your speech goes to Apple to become text.")
+            }
+            .card()
+            VStack(alignment: .leading, spacing: 9) {
+                Label("Skills and connectors", systemImage: "puzzlepiece.extension").font(.system(.headline, design: .rounded))
+                Text("Skills: " + (model.skills.isEmpty ? "none" : model.skills.map(\.name).joined(separator: ", ")))
+                    .font(.callout).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                if !model.connectors.trouble.isEmpty { note(model.connectors.trouble) }
+                ForEach(model.connectors.states, id: \.name) { one in
+                    Text("\(one.name): " + (one.trouble.isEmpty ? "\(one.tools) tools" : one.trouble)).font(.callout).lineLimit(3)
+                }
+                HStack {
+                    Button("Open skills folder") { model.openSkills() }
+                    Button("Edit connectors") { model.openConnectors() }
+                    Button("Reload") { model.loadSkills(); model.loadConnectors(again: true) }
+                }
+                note("Only add what you trust. A connector is a program that runs with your rights, and it can use the internet.")
             }
             .card()
             HStack {
@@ -453,7 +476,13 @@ private var shortcutPressed: (UInt32) -> Void = { _ in }
         return image
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        Quiet.shared.letAllGo()
+        // Its connectors end with it: macOS closes their input.
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Quiet.repair()
         bar = panel(BarView(model: model, hide: { [weak self] in self?.hideBar() }), "Cue")
         card = panel(CardView(model: model, open: { [weak self] in self?.showBar() }), "Cue card")
         card.takesKeyboard = false
@@ -632,9 +661,11 @@ private var shortcutPressed: (UInt32) -> Void = { _ in }
             return model.hearAnswer()
         }
         if model.state != .idle { return model.end() }
-        if card.isVisible { return model.converse() }
-        showBar()
-        model.listen()
+        // Talking happens in the small card. The window is for typing and reading.
+        if model.keepsCard, model.page != .setup {
+            if bar.isVisible { hideBar() } else if !card.isVisible { placeCard(on: NSScreen.main); card.orderFrontRegardless() }
+        } else { showBar() }
+        model.converse()
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
